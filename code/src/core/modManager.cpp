@@ -44,6 +44,13 @@ bool enableIpsFiles(const std::string& ipsDir) {
     return true;
 }
 
+// ARCropolis disables mod directories by prefixing the folder name with '.'
+std::string arcropolisDisabledPath(const std::string& path) {
+    size_t slash = path.rfind('/');
+    if (slash == std::string::npos) return "." + path;
+    return path.substr(0, slash + 1) + "." + path.substr(slash + 1);
+}
+
 } // namespace
 
 std::vector<ModInstaller::targets::ManagedTarget> ModManager::collectAllManagedTargets() {
@@ -481,22 +488,32 @@ void ModManager::addModFromStore(ModInfo info) {
     m_mods.push_back(std::move(info));
 }
 
-bool ModManager::updateModFromStore(int index, ModInfo info, const std::string& tempZipPath) {
+bool ModManager::updateModFromStore(int index, ModInfo info, const std::string& stagedPath, bool isZip) {
     auto& old = m_mods[index];
     const std::string dirName = old.dirName;
     const std::string modDir = old.path;
-    auto zipFiles = fs::listSubFiles(modDir, config::modFileExts);
-    std::string zipName = zipFiles.empty() ? dirName + ".zip" : zipFiles[0];
-    std::string zipPath = modDir + "/" + zipName;
 
-    if (fs::fileExists(zipPath)) fs::deleteFile(zipPath);
-    if (!fs::moveFile(tempZipPath, zipPath)) return false;
+    if (isZip) {
+        auto zipFiles = fs::listSubFiles(modDir, config::modFileExts);
+        std::string zipName = zipFiles.empty() ? dirName + ".zip" : zipFiles[0];
+        std::string zipPath = modDir + "/" + zipName;
+
+        if (!old.isZip) fs::removeDirContents(modDir);
+        else if (fs::fileExists(zipPath)) fs::deleteFile(zipPath);
+        if (!fs::moveFile(stagedPath, zipPath)) return false;
+    } else {
+        fs::removeDirAll(modDir);
+        if (!fs::moveDir(stagedPath, modDir)) {
+            fs::ensureDir(modDir);
+            return false;
+        }
+    }
 
     info.dirName = dirName;
     info.path = modDir;
     info.isInstalled = false;
     info.hasUpdate = false;
-    info.isZip = true;
+    info.isZip = isZip;
     info.isPending         = false;
     info.isMetadataPending = false;
 
@@ -598,10 +615,13 @@ bool ModManager::disableMods() {
     auto targets = collectAllManagedTargets();
 
     for (const auto& target : targets) {
-        // contents 通过目录整体改名，IPS 目标通过文件后缀改名。类型判断把两种
-        // 物理操作隔离在管理器中，策略层只负责声明目标。
+        // contents 通过目录整体改名，ARCropolis 通过目录前加 "."，IPS 目标通过文件后缀改名。
         if (target.kind == ModInstaller::targets::ManagedTargetKind::ContentsDirectory) {
             if (fs::dirExists(target.path) && !fs::moveDir(target.path, target.path + "-disable")) return false;
+            continue;
+        }
+        if (target.kind == ModInstaller::targets::ManagedTargetKind::ArcropolisDirectory) {
+            if (fs::dirExists(target.path) && !fs::moveDir(target.path, arcropolisDisabledPath(target.path))) return false;
             continue;
         }
         if (!disableIpsFiles(target.path)) return false;
@@ -623,6 +643,11 @@ bool ModManager::enableMods() {
     for (const auto& target : targets) {
         if (target.kind == ModInstaller::targets::ManagedTargetKind::ContentsDirectory) {
             if (fs::dirExists(target.path + "-disable") && !fs::moveDir(target.path + "-disable", target.path)) return false;
+            continue;
+        }
+        if (target.kind == ModInstaller::targets::ManagedTargetKind::ArcropolisDirectory) {
+            std::string disabled = arcropolisDisabledPath(target.path);
+            if (fs::dirExists(disabled) && !fs::moveDir(disabled, target.path)) return false;
             continue;
         }
         if (!enableIpsFiles(target.path)) return false;
@@ -649,18 +674,23 @@ fs::RemoveResult ModManager::forceClean(std::stop_token token, std::function<voi
     result.status = fs::RemoveResult::Completed;
 
     for (const auto& target : targets) {
-        // contents 需要同时处理启用目录和 -disable 目录；IPS 目标直接删除补丁集目录。
-        if (target.kind == ModInstaller::targets::ManagedTargetKind::ContentsDirectory) {
+        // contents / ARCropolis 需要同时处理启用目录和禁用目录；IPS 目标直接删除补丁集目录。
+        if (target.kind == ModInstaller::targets::ManagedTargetKind::ContentsDirectory ||
+            target.kind == ModInstaller::targets::ManagedTargetKind::ArcropolisDirectory) {
+            std::string disabledPath = (target.kind == ModInstaller::targets::ManagedTargetKind::ArcropolisDirectory)
+                ? arcropolisDisabledPath(target.path)
+                : (target.path + "-disable");
+
             if (fs::dirExists(target.path)) {
                 result = fs::removeDirContentsWithProgress(target.path, token, onProgress);
                 if (result.status != fs::RemoveResult::Completed) return result;
                 fs::removeDirAll(target.path);
             }
 
-            if (fs::dirExists(target.path + "-disable")) {
-                result = fs::removeDirContentsWithProgress(target.path + "-disable", token, onProgress);
+            if (fs::dirExists(disabledPath)) {
+                result = fs::removeDirContentsWithProgress(disabledPath, token, onProgress);
                 if (result.status != fs::RemoveResult::Completed) return result;
-                fs::removeDirAll(target.path + "-disable");
+                fs::removeDirAll(disabledPath);
             }
             continue;
         }

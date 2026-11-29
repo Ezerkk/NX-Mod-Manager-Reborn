@@ -1,5 +1,5 @@
 /**
- * StoreModList - 商店模组列表页面实现
+ * StoreModList implementation (IModStoreProvider-backed)
  */
 
 #include "ui/page/storeModList.hpp"
@@ -7,6 +7,7 @@
 #include "common/modInfo.hpp"
 #include "core/audio.hpp"
 #include "core/frameQueue.hpp"
+#include "store/storeProviderRegistry.hpp"
 #include "ui/core/pageHost.hpp"
 #include "ui/dataSource/storeModListDS.hpp"
 #include "ui/navigation/navigationGroups.hpp"
@@ -14,7 +15,6 @@
 #include "ui/page/storeModDetail.hpp"
 #include "ui/view/dialog/customDialog.hpp"
 #include "ui/view/dialog/keyboardInput.hpp"
-#include "ui/view/qrCodeView.hpp"
 #include "ui/view/storeModCard.hpp"
 #include "utils/format.hpp"
 #include <borealis/core/i18n.hpp>
@@ -22,15 +22,15 @@
 #include <cstdlib>
 #include <utility>
 
-// ── 筛选选项定义（展示层数据） ──
+namespace {
 
 struct FilterOption {
-    std::string value; // API 值
-    std::string label; // 显示名
-    std::string hint;  // 菜单提示（可为空）
+    std::string value;
+    std::string label;
+    std::string hint;
 };
 
-static const std::vector<FilterOption>& sortOptions() {
+const std::vector<FilterOption>& sortOptions() {
     static const std::vector<FilterOption> options = {
         {"latest", brls::getStr("page/storeModList/sortLatest"), brls::getStr("page/storeModList/sortLatestDesc")},
         {"download", brls::getStr("page/storeModList/sortDownload"), brls::getStr("page/storeModList/sortDownloadDesc")},
@@ -39,58 +39,36 @@ static const std::vector<FilterOption>& sortOptions() {
     return options;
 }
 
-static const std::vector<FilterOption>& modTypeFilterOptions() {
-    static const std::vector<FilterOption> options = [] {
-        std::vector<FilterOption> v;
-        v.push_back({"", brls::getStr("page/storeModList/typeAll"), brls::getStr("page/storeModList/typeAllDesc")});
-        for (auto& opt : modTypeOptions())
-            v.push_back({opt.value, opt.label, opt.desc});
-        return v;
-    }();
-    return options;
-}
-
-static const char* sortLabel(const std::string& sort) {
+const char* sortLabel(const std::string& sort) {
     for (auto& option : sortOptions()) {
         if (option.value == sort) return option.label.c_str();
     }
     return sortOptions().front().label.c_str();
 }
 
-static std::string sortIcon(const std::string& sort) {
+std::string sortIcon(const std::string& sort) {
     if (sort == "download") return format::themedIconPath("img/menu/download");
     if (sort == "like") return format::themedIconPath("img/menu/like");
     return format::themedIconPath("img/menu/time");
 }
 
-static const char* modTypeLabel(const std::string& modType) {
-    for (auto& option : modTypeFilterOptions()) {
-        if (option.value == modType) return option.label.c_str();
-    }
-    return modTypeFilterOptions().front().label.c_str();
-}
+} // namespace
 
-static std::string menuModTypeIcon(const std::string& modType) {
-    if (modType.empty()) return format::themedIconPath("img/menu/all");
-    if (modType == "performance") return format::themedIconPath("img/menu/fps");
-    if (modType == "graphics") return format::themedIconPath("img/menu/hd");
-    if (modType == "translation") return format::themedIconPath("img/menu/language");
-    if (modType == "feature") return format::themedIconPath("img/menu/otherSetting");
-    if (modType == "music") return format::themedIconPath("img/menu/music");
-    if (modType == "ui") return format::themedIconPath("img/menu/theme");
-    if (modType == "skin") return format::themedIconPath("img/menu/skin");
-    if (modType == "cheat") return format::themedIconPath("img/menu/cheats");
-    return format::themedIconPath("img/menu/other");
-}
-
-static std::string versionLabel(const std::string& version) {
-    if (version.empty()) return brls::getStr("page/storeModList/versionAll");
-    if (version == "0") return brls::getStr("page/storeModList/versionUniversal");
-    return version;
-}
-
-StoreModList::StoreModList(std::string gameTid, std::string gameName, std::string gameIconKey, GameManager& gameManager, ModManager* localModManager, std::string gameVersion, bool fromModList)
-    : m_manager(std::move(gameTid)), m_gameName(std::move(gameName)), m_gameIconKey(std::move(gameIconKey)), m_gameManager(gameManager), m_localModManager(localModManager), m_gameVersion(std::move(gameVersion)), m_fromModList(fromModList) {
+StoreModList::StoreModList(
+    std::string gameTid,
+    std::string gameName,
+    std::string gameIconKey,
+    GameManager& gameManager,
+    ModManager* localModManager,
+    std::string gameVersion,
+    bool fromModList)
+    : m_manager(std::move(gameTid))
+    , m_gameName(std::move(gameName))
+    , m_gameIconKey(std::move(gameIconKey))
+    , m_gameManager(gameManager)
+    , m_localModManager(localModManager)
+    , m_gameVersion(std::move(gameVersion))
+    , m_fromModList(fromModList) {
     inflateFromXMLRes("xml/view/page/storeModList.xml");
 
     setHeader();
@@ -102,12 +80,18 @@ StoreModList::~StoreModList() {
 }
 
 TitleState StoreModList::getHeaderTitle() const {
+    auto provider = StoreProviderRegistry::instance().activeProvider();
     TitleState titleState;
     titleState.iconTextureKey = m_gameIconKey;
     titleState.iconPath = config::defaultGameIconResource;
-    titleState.title = m_manager.getKeyword().empty() ? m_gameName : brls::getStr("page/storeModList/titleSearch", m_manager.getKeyword());
-    titleState.subtitle = brls::getStr("page/storeModList/notInstalled");
-    if (m_gameVersion != "...") titleState.subtitle = brls::getStr("page/storeModList/localVersion", format::cleanVersion(m_gameVersion));
+    titleState.title = m_manager.getKeyword().empty()
+        ? m_gameName
+        : brls::getStr("page/storeModList/titleSearch", m_manager.getKeyword());
+
+    std::string versionPart = (m_gameVersion != "...")
+        ? brls::getStr("page/storeModList/localVersion", format::cleanVersion(m_gameVersion))
+        : brls::getStr("page/storeModList/notInstalled");
+    titleState.subtitle = provider ? (provider->displayName() + "  ·  " + versionPart) : versionPart;
     return titleState;
 }
 
@@ -125,14 +109,12 @@ void StoreModList::setHeaderTitle() {
 void StoreModList::setupNavigationActions() {
     if (!isFromModList()) return;
 
-    // ZL：导航左边界
     registerAction("", brls::BUTTON_LT, [this](...) {
         Audio::instance()->play(SoundEffect::FocusLimit);
         shakeHeaderNav(false);
         return true;
     }, true);
 
-    // ZR：快捷返回 ModList
     registerAction("", brls::BUTTON_RT, [this](...) {
         Audio::instance()->play(SoundEffect::Enter);
         Page::popPage(PageAnimType::SlideFromRight);
@@ -145,24 +127,36 @@ void StoreModList::onContentAvailable() {
     setupSearch();
     setupFilterMenu();
     showSkeletons();
-    loadVersionMenu();
+    loadCategoryMenu();
     startLocalModManagerTask();
 
-    // B 键：有搜索词时重置搜索，否则返回
     registerAction("", brls::BUTTON_B, [this](...) {
         return handleBackOrResetSearch();
     }, true);
 
     setupNavigationActions();
 
-    // + 键：上传模组
-    registerAction(brls::getStr("page/storeModList/uploadMod"), brls::BUTTON_START, [](...) {
-        Audio::instance()->play(SoundEffect::Enter);
-        QrCodeView::show(config::websiteUrl, config::websiteUrl);
-        return true;
-    });
+    // Y: Switch store provider (Mods GameBanana <-> Cheats GitHub)
+    if (StoreProviderRegistry::instance().providerCount() > 1) {
+        auto provider = StoreProviderRegistry::instance().activeProvider();
+        registerAction(brls::getStr("page/storeGameList/sourceAction", provider->displayName()), brls::BUTTON_Y, [this](...) {
+            Audio::instance()->play(SoundEffect::Click);
+            switchSource();
+            return true;
+        });
+    }
 
     loadNextPage();
+}
+
+void StoreModList::switchSource() {
+    auto next = StoreProviderRegistry::instance().cycleNextProvider();
+    updateActionHint(brls::BUTTON_Y, brls::getStr("page/storeGameList/sourceAction", next->displayName()));
+    brls::Application::getGlobalHintsUpdateEvent()->fire();
+    m_manager.resetFilter();
+    setHeaderTitle();
+    loadCategoryMenu();
+    reloadData();
 }
 
 void StoreModList::startLocalModManagerTask() {
@@ -224,20 +218,24 @@ void StoreModList::setQueryActionsAvailable(bool available) {
 void StoreModList::loadNextPage() {
     m_loading = true;
 
-    // 主线程快照所有参数
-    auto gameTid = m_manager.gameTid();
-    int page = m_manager.currentPage() + 1;
-    auto sort = m_manager.getSort();
-    auto keyword = m_manager.getKeyword();
-    auto version = m_manager.getVersion();
-    auto modType = m_manager.getModType();
+    StoreModQuery query;
+    query.gameTid = m_manager.gameTid();
+    query.gameNameHint = m_gameName;
+    query.page = m_manager.currentPage() + 1;
+    query.limit = 20;
+    query.sort = m_manager.getSort();
+    query.keyword = m_manager.getKeyword();
+    query.categoryId = m_manager.getModType();
+
+    auto provider = StoreProviderRegistry::instance().activeProvider();
     auto token = m_queryStopSource.get_token();
 
-    ThreadPool::instance().submit([this, gameTid, page, sort, keyword, version, modType](std::stop_token token) {
+    ThreadPool::instance().submit([this, query = std::move(query), provider](std::stop_token token) {
         if (token.stop_requested()) return;
 
-        auto result = api::mod::fetchModList(gameTid, page, 20, sort, keyword, version, modType, token);
+        auto result = provider->fetchModList(query, token);
         if (token.stop_requested()) return;
+        int page = query.page;
         brls::sync([this, page, result = std::move(result), token]() mutable {
             if (token.stop_requested()) return;
             if (page == 1 && !m_localManagerReady) {
@@ -285,7 +283,7 @@ void StoreModList::onPageLoaded(api::mod::ModListResult result, std::stop_token 
     m_emptyHint->setVisibility(brls::Visibility::GONE);
 
     if (firstPage) {
-        m_grid->setFastSkeletonMode(true); // 数据到达：进入快速模式，卡片逐张出现
+        m_grid->setFastSkeletonMode(true);
         size_t focusIndex = m_grid->getDefaultCellFocus();
         if (focusIndex >= storeMods.size()) focusIndex = storeMods.size() - 1;
         m_grid->setDefaultCellFocus(focusIndex);
@@ -304,7 +302,7 @@ void StoreModList::applyLocalState(api::mod::ModList& mod) {
     mod.downloaded = false;
     mod.hasUpdate = false;
 
-    if (!m_localModManager) return;
+    if (!m_localModManager || mod.modId <= 0) return;
 
     int idx = m_localModManager->findByModID(mod.modId);
     if (idx < 0) return;
@@ -316,8 +314,10 @@ void StoreModList::applyLocalState(api::mod::ModList& mod) {
 }
 
 void StoreModList::openDetail(size_t index) {
+    if (index >= m_manager.storeModList().size()) return;
     auto& mod = m_manager.storeModList()[index];
     auto onReturn = [this, index](int likes, int dislikes, int downloads, bool downloaded) {
+        if (index >= m_manager.storeModList().size()) return;
         auto& mod = m_manager.storeModList()[index];
         mod.likeCount = likes;
         mod.dislikeCount = dislikes;
@@ -330,22 +330,32 @@ void StoreModList::openDetail(size_t index) {
         auto* cell = m_grid->getGridItemByIndex(index);
         if (cell) static_cast<StoreModCard*>(cell)->setMod(mod.modName, mod.uploadTime, mod.modType, mod.gameVersion, likes, dislikes, downloads, mod.downloaded, mod.hasUpdate);
     };
-    Page::pushPage(new StoreModDetail(mod.modId, m_manager.gameTid(), m_gameName, m_gameIconKey, m_gameManager, onReturn, m_localModManager, m_gameVersion, m_fromModList, false));
+    Page::pushPage(new StoreModDetail(
+        mod.modId,
+        mod.externalId,
+        mod.providerKey,
+        m_manager.gameTid(),
+        m_gameName,
+        m_gameIconKey,
+        m_gameManager,
+        onReturn,
+        m_localModManager,
+        m_gameVersion,
+        m_fromModList,
+        false));
 }
 
 void StoreModList::reloadData() {
-    // 取消旧查询和卡片任务，版本列表请求不受影响
     m_queryStopSource.request_stop();
     m_queryStopSource = std::stop_source{};
     m_pendingFirstPage.reset();
 
-    // 重置数据
     m_manager.reset();
     m_focusedIndex = 0;
     m_loading = false;
     m_cardLoading = false;
     m_grid->setDefaultCellFocus(0);
-    m_grid->setFastSkeletonMode(false); // 等待阶段恢复标准骨架提示
+    m_grid->setFastSkeletonMode(false);
     showSkeletons();
     loadNextPage();
 }
@@ -379,7 +389,6 @@ void StoreModList::startCardLoader() {
 void StoreModList::submitNextCard() {
     auto& list = m_manager.storeModList();
 
-    // 找离焦点最近的待显示模组
     size_t modIdx = list.size();
     int bestDist = INT_MAX;
     for (size_t index = 0; index < list.size(); index++) {
@@ -402,6 +411,7 @@ void StoreModList::submitNextCard() {
 }
 
 void StoreModList::showCard(size_t index) {
+    if (index >= m_manager.storeModList().size()) return;
     m_manager.storeModList()[index].isPending = false;
     m_grid->reloadItem(index);
     submitNextCard();
@@ -439,15 +449,41 @@ void StoreModList::setupSearch() {
 void StoreModList::setupFilterMenu() {
     m_filterMenu.setIcon(format::themedIconPath("img/menu/filter"));
     m_sortMenu.setIcon(format::themedIconPath("img/menu/sortType"));
-    m_modTypeMenu.setIcon(format::themedIconPath("img/menu/type"));
-    m_versionMenu.setIcon(format::themedIconPath("img/menu/hVerson"));
+    m_categoryMenu.setIcon(format::themedIconPath("img/menu/type"));
 
-    // ── 排序子菜单 ──
+    if (StoreProviderRegistry::instance().providerCount() > 1) {
+        m_sourceMenu.setIcon(format::themedIconPath("img/menu/onlineFetch"));
+        for (const auto& prov : StoreProviderRegistry::instance().providers()) {
+            auto provId = prov->id();
+            auto& item = m_sourceMenu.addRadio(prov->displayName(), "");
+            item.setIcon(format::themedIconPath(provId == StoreProviderId::GitHubCheats ? "img/menu/cheats" : "img/menu/onlineFetch"));
+            item.setSelected([provId] { return StoreProviderRegistry::instance().activeProvider()->id() == provId; });
+            item.onSelected([this, provId] {
+                if (StoreProviderRegistry::instance().activeProvider()->id() == provId) return;
+                StoreProviderRegistry::instance().setActiveProvider(provId);
+                auto active = StoreProviderRegistry::instance().activeProvider();
+                updateActionHint(brls::BUTTON_Y, brls::getStr("page/storeGameList/sourceAction", active->displayName()));
+                brls::Application::getGlobalHintsUpdateEvent()->fire();
+                m_manager.resetFilter();
+                setHeaderTitle();
+                loadCategoryMenu();
+                m_filterDirty = true;
+            });
+            item.setBack();
+        }
+
+        auto& sourceEntry = m_filterMenu.addSubmenu(brls::getStr("page/storeGameList/sourceTitle"), brls::getStr("page/storeGameList/sourceDesc"));
+        sourceEntry.setIcon(format::themedIconPath("img/menu/onlineFetch"));
+        sourceEntry.setBadge([] { return StoreProviderRegistry::instance().activeProvider()->displayName(); });
+        sourceEntry.setPage(m_sourceMenu);
+    }
+
+    // Sort submenu
     for (auto& option : sortOptions()) {
         auto& item = m_sortMenu.addRadio(option.label, option.hint);
         item.setIcon(sortIcon(option.value));
-        item.setSelected([this, value = option.value]{ return m_manager.getSort() == value; });
-        item.onSelected([this, value = option.value]{
+        item.setSelected([this, value = option.value] { return m_manager.getSort() == value; });
+        item.onSelected([this, value = option.value] {
             if (m_manager.getSort() == value) return;
             m_manager.setSort(value);
             m_filterDirty = true;
@@ -455,22 +491,8 @@ void StoreModList::setupFilterMenu() {
         item.setBack();
     }
 
-    // ── 模组类型子菜单 ──
-    for (auto& option : modTypeFilterOptions()) {
-        auto& item = m_modTypeMenu.addRadio(option.label, option.hint);
-        item.setIcon(menuModTypeIcon(option.value));
-        item.setSelected([this, value = option.value]{ return m_manager.getModType() == value; });
-        item.onSelected([this, value = option.value]{
-            if (m_manager.getModType() == value) return;
-            m_manager.setModType(value);
-            m_filterDirty = true;
-        });
-        item.setBack();
-    }
-
-    // ── 筛选主菜单 ──
-    m_filterMenu.setShowFakeHighlight([this]{ return !m_manager.storeModList().empty(); });
-    m_filterMenu.setOnDismiss([this]{
+    m_filterMenu.setShowFakeHighlight([this] { return !m_manager.storeModList().empty(); });
+    m_filterMenu.setOnDismiss([this] {
         if (m_filterDirty) {
             m_filterDirty = false;
             reloadData();
@@ -479,27 +501,29 @@ void StoreModList::setupFilterMenu() {
 
     auto& sortEntry = m_filterMenu.addSubmenu(brls::getStr("page/storeModList/sortEntry"), brls::getStr("page/storeModList/sortEntryDesc"));
     sortEntry.setIcon(format::themedIconPath("img/menu/sortType"));
-    sortEntry.setBadge([this]{ return sortLabel(m_manager.getSort()); });
+    sortEntry.setBadge([this] { return sortLabel(m_manager.getSort()); });
+    sortEntry.setDisabled([] { return !StoreProviderRegistry::instance().activeProvider()->supportsSorting(); });
     sortEntry.setPage(m_sortMenu);
 
-    auto& typeEntry = m_filterMenu.addSubmenu(brls::getStr("page/storeModList/typeEntry"), brls::getStr("page/storeModList/typeEntryDesc"));
-    typeEntry.setIcon(format::themedIconPath("img/menu/type"));
-    typeEntry.setBadge([this]{ return modTypeLabel(m_manager.getModType()); });
-    typeEntry.setPage(m_modTypeMenu);
-
-    auto& versionEntry = m_filterMenu.addSubmenu(brls::getStr("page/storeModList/versionEntry"), brls::getStr("page/storeModList/versionEntryDesc"));
-    versionEntry.setIcon(format::themedIconPath("img/menu/hVerson"));
-    versionEntry.setBadge([this]{ return versionLabel(m_manager.getVersion()); });
-    versionEntry.setDisabled([this]{ return !m_versionsLoaded; });
-    versionEntry.setPage(m_versionMenu);
+    auto& catEntry = m_filterMenu.addSubmenu(brls::getStr("page/storeModList/typeEntry"), brls::getStr("page/storeModList/typeEntryDesc"));
+    catEntry.setIcon(format::themedIconPath("img/menu/type"));
+    catEntry.setBadge([this] {
+        if (m_manager.getCategoryLabel().empty()) return brls::getStr("page/storeModList/typeAll");
+        return m_manager.getCategoryLabel();
+    });
+    catEntry.setDisabled([this] {
+        return !m_categoriesLoaded || !StoreProviderRegistry::instance().activeProvider()->supportsCategories();
+    });
+    catEntry.setPage(m_categoryMenu);
+    m_categoryEntry = &catEntry;
 
     auto& resetItem = m_filterMenu.addAction(brls::getStr("page/storeModList/resetFilter"), brls::getStr("page/storeModList/resetFilterDesc"));
     resetItem.setIcon(format::themedIconPath("img/menu/restoreTitle"));
     resetItem.setBadge("\uE14A");
-    resetItem.setDisabled([this]{
-        return m_manager.getSort() == "latest" && m_manager.getModType().empty() && m_manager.getVersion().empty();
+    resetItem.setDisabled([this] {
+        return m_manager.getSort() == "latest" && m_manager.getModType().empty();
     });
-    resetItem.onSelected([this]{
+    resetItem.onSelected([this] {
         m_manager.resetFilter();
         m_filterDirty = true;
     });
@@ -512,53 +536,53 @@ void StoreModList::setupFilterMenu() {
     });
 }
 
-void StoreModList::loadVersionMenu() {
+void StoreModList::loadCategoryMenu() {
+    m_categoriesLoaded = false;
+    auto provider = StoreProviderRegistry::instance().activeProvider();
+    if (!provider || !provider->supportsCategories()) return;
+
     auto gameTid = m_manager.gameTid();
+    auto gameName = m_gameName;
     auto token = m_pageStopSource.get_token();
-    ThreadPool::instance().submit([this, gameTid](std::stop_token token) {
+    ThreadPool::instance().submit([this, gameTid, gameName, provider](std::stop_token token) {
         if (token.stop_requested()) return;
 
-        auto result = api::mod::fetchModGameVersions(gameTid, token);
+        auto result = provider->fetchCategories(gameTid, gameName, token);
         if (token.stop_requested()) return;
-        brls::sync([this, result = std::move(result), token]() mutable {
+        auto requestedProviderId = provider->id();
+        brls::sync([this, result = std::move(result), requestedProviderId, token]() mutable {
             if (token.stop_requested()) return;
+            auto active = StoreProviderRegistry::instance().activeProvider();
+            if (!active || active->id() != requestedProviderId) return;
             if (!result.success) return;
 
-            // 静态项
-            auto& allItem = m_versionMenu.addRadio(brls::getStr("page/storeModList/versionAll"), brls::getStr("page/storeModList/versionAllDesc"));
+            m_categoryMenu = ContextMenuPage(brls::getStr("page/storeModList/typeMenuTitle"));
+            m_categoryMenu.setIcon(format::themedIconPath("img/menu/type"));
+
+            auto& allItem = m_categoryMenu.addRadio(brls::getStr("page/storeModList/typeAll"), brls::getStr("page/storeModList/typeAllDesc"));
             allItem.setIcon(format::themedIconPath("img/menu/all"));
-            allItem.setSelected([this]{ return m_manager.getVersion().empty(); });
-            allItem.onSelected([this]{
-                if (m_manager.getVersion().empty()) return;
-                m_manager.setVersion("");
+            allItem.setSelected([this] { return m_manager.getModType().empty(); });
+            allItem.onSelected([this] {
+                if (m_manager.getModType().empty()) return;
+                m_manager.setCategory("", "");
                 m_filterDirty = true;
             });
             allItem.setBack();
 
-            auto& universalItem = m_versionMenu.addRadio(brls::getStr("page/storeModList/versionUniversal"), brls::getStr("page/storeModList/versionUniversalDesc"));
-            universalItem.setIcon(format::themedIconPath("img/menu/common"));
-            universalItem.setSelected([this]{ return m_manager.getVersion() == "0"; });
-            universalItem.onSelected([this]{
-                if (m_manager.getVersion() == "0") return;
-                m_manager.setVersion("0");
-                m_filterDirty = true;
-            });
-            universalItem.setBack();
-
-            // 动态项
-            for (auto& version : result.versions) {
-                auto& item = m_versionMenu.addRadio(version, brls::getStr("page/storeModList/versionSpecificDesc", version));
-                item.setIcon(format::themedIconPath("img/menu/hVerson"));
-                item.setSelected([this, version]{ return m_manager.getVersion() == version; });
-                item.onSelected([this, version]{
-                    if (m_manager.getVersion() == version) return;
-                    m_manager.setVersion(version);
+            for (const auto& cat : result.categories) {
+                auto& item = m_categoryMenu.addRadio(cat.name, "");
+                item.setIcon(format::themedIconPath("img/menu/type"));
+                item.setSelected([this, id = cat.id] { return m_manager.getModType() == id; });
+                item.onSelected([this, id = cat.id, name = cat.name] {
+                    if (m_manager.getModType() == id) return;
+                    m_manager.setCategory(id, name);
                     m_filterDirty = true;
                 });
                 item.setBack();
             }
 
-            m_versionsLoaded = true;
+            if (m_categoryEntry) m_categoryEntry->setPage(m_categoryMenu);
+            m_categoriesLoaded = !result.categories.empty();
         });
     }, token);
 }

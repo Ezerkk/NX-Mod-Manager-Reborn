@@ -1,0 +1,72 @@
+name: Build Nintendo Switch NRO
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build NX-Mod-Manager-Reborn.nro
+    runs-on: ubuntu-latest
+    container:
+      image: devkitpro/devkita64:latest
+
+    steps:
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install build tools and Switch portlibs
+        run: |
+          set -euo pipefail
+          apt-get update
+          apt-get install -y --no-install-recommends cmake ninja-build
+          dkp-pacman -Syu --noconfirm
+          dkp-pacman -S --noconfirm --needed \
+            switch-dev \
+            switch-pkg-config \
+            deko3d \
+            uam \
+            switch-glfw \
+            switch-mesa \
+            switch-libdrm_nouveau \
+            switch-glad \
+            switch-glm \
+            switch-zlib \
+            switch-curl \
+            switch-mbedtls \
+            switch-libarchive \
+            switch-libwebp
+
+      - name: Configure and build NRO
+        run: |
+          set -euo pipefail
+          export DEVKITPRO=/opt/devkitpro
+          export PATH="/opt/devkitpro/tools/bin:/opt/devkitpro/devkitA64/bin:${PATH}"
+          make
+          ls -lh build_switch_D3D/NX-Mod-Manager-Reborn.nro
+          sha256sum build_switch_D3D/NX-Mod-Manager-Reborn.nro
+
+      - name: Upload NRO build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NX-Mod-Manager-Reborn
+          path: build_switch_D3D/NX-Mod-Manager-Reborn.nro
+          if-no-files-found: error
+
+      - name: Attach NRO to GitHub Release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build_switch_D3D/NX-Mod-Manager-Reborn.nro
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

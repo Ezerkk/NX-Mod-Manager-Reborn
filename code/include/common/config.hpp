@@ -27,6 +27,7 @@ namespace config {
     constexpr const char* modShopDir          = "/config/NX-Mod-Manager/modShop/";
     constexpr const char* storeGameIconDir    = "/config/NX-Mod-Manager/modShop/gameIcons";
     constexpr const char* storeGameIconCachePath = "/config/NX-Mod-Manager/modShop/gameIconCache.json";
+    constexpr const char* tidMapCachePath     = "/config/NX-Mod-Manager/modShop/tid_map.json";
     constexpr const char* appUpdateDir        = "/config/NX-Mod-Manager/appUpdate/";
 
     // ── 内置资源路径 ──
@@ -35,15 +36,17 @@ namespace config {
     constexpr const char* virtualGameIconResource = "img/game/addGame.png";
     constexpr const char* virtualGameIconKey      = "@res/img/game/addGame.png";
 
-    // ── 网络 ──
+    // ── 网络与项目链接 ──
 
-    constexpr const char* websiteUrl = "https://tom-switch.fun";
-    constexpr const char* donateWechatQr = "wxp://f2f0mMaZS-xnKyAZaTyn813TQRZHTRKPzI6UWxldiWDYemRIq8Stt_LPfd1sLyV4v1jR";
-    constexpr const char* donatePaypalQr = "https://www.paypal.com/qrcodes/p2pqrc/7CQ7FTPN26AJ8";
-    constexpr const char* communityQqQr = "https://qm.qq.com/cgi-bin/qm/qr?k=PrrCMC64n5PkJVchBhIxPWeRPq4UT3Rx&jump_from=webapi&authKey=wnTddnj5O40A2ktYbCPuiyuJt0715BsKcfGYbr/B0IFGrAqbwToVgA4GLY+ucd6g";
-    constexpr const char* communityDiscordQr = "https://discord.gg/hPymY4XpAX";
-    constexpr const char* projectGithubUrl = "https://github.com/TOM-BadEN/NX-Mod-Manager";
-    constexpr const char* guideBilibiliUrl = "https://www.bilibili.com/video/BV1zd5o6wE5B/";
+    constexpr const char* forkAuthor             = "Ezerkk";
+    constexpr const char* projectGithubUrl       = "https://github.com/Ezerkk/NX-Mod-Manager-Reborn";
+    constexpr const char* upstreamGithubUrl      = "https://github.com/TOM-BadEN/NX-Mod-Manager";
+    constexpr const char* simpleModDownloaderUrl = "https://github.com/PoloNX/SimpleModDownloader";
+    constexpr const char* simpleModManagerUrl    = "https://github.com/nadrino/SimpleModManager";
+    constexpr const char* tidMapUrl              = "https://raw.githubusercontent.com/Ezerkk/NX-Mod-Manager-Reborn/main/data/tid_map.json";
+    constexpr const char* githubReleasesApiUrl   = "https://api.github.com/repos/Ezerkk/NX-Mod-Manager-Reborn/releases";
+    constexpr const char* cheatsDbRepo           = "HamletDuFromage/switch-cheats-db";
+    constexpr const char* cheatsDbBranch         = "master";
 
     // ── 文件类型 ──
 

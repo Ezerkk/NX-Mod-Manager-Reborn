@@ -17,8 +17,9 @@ namespace ModInstaller::targets {
  * 后，ModManager 可以为不同目标选择正确的禁用、恢复和清理操作。
  */
 enum class ManagedTargetKind {
-    ContentsDirectory,  // /atmosphere/contents/<TID>，通过目录改名禁用
-    IpsDirectory,       // /atmosphere/{exefs,nro}_patches/<补丁集>，通过文件后缀禁用
+    ContentsDirectory,   // /atmosphere/contents/<TID>，通过目录改名禁用
+    IpsDirectory,        // /atmosphere/{exefs,nro}_patches/<补丁集>，通过文件后缀禁用
+    ArcropolisDirectory, // /ultimate/mods/<ModFolder>，通过目录前加 "." 禁用
 };
 
 /**

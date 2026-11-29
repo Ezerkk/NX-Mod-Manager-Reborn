@@ -93,13 +93,20 @@ public:
         }
     }
 
-    /** @brief 通知工作线程退出并销毁线程池 */
-    ~ThreadPool() {
+    /** @brief Explicitly stop and join all worker threads (safe to call before static teardown) */
+    void shutdown() {
         {
             std::lock_guard lock(m_mutex);
+            if (m_shutdown) return;
             m_shutdown = true;
         }
         m_cv.notify_all();
+        m_workers.clear(); // joins all std::jthread workers synchronously
+    }
+
+    /** @brief 通知工作线程退出并销毁线程池 */
+    ~ThreadPool() {
+        shutdown();
     }
 
     /** @brief 禁止复制构造 */

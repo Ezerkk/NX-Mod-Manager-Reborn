@@ -44,7 +44,6 @@ std::vector<uint8_t> toBytes(const std::string& value) {
 
 std::vector<http::Header> baseRequestHeaders() {
     return {
-        {"X-Device-ID", std::to_string(deviceInfo::Identity::getDeviceId())},
         {"X-Client-Version", std::string("v") + APP_VERSION},
     };
 }

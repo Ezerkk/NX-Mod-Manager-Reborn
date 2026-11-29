@@ -1,5 +1,5 @@
 /**
- * StoreModDetailManager - 商店模组详情数据管理实现
+ * StoreModDetailManager implementation
  */
 
 #include "core/storeModDetailManager.hpp"
@@ -8,73 +8,68 @@
 #include "utils/fsHelper.hpp"
 #include "utils/jsonFile.hpp"
 
-StoreModDetailManager::StoreModDetailManager(int modId, std::string gameTid)
+StoreModDetailManager::StoreModDetailManager(int modId, std::string externalId, std::string providerKey, std::string gameTid)
     : m_modId(modId)
+    , m_externalId(std::move(externalId))
+    , m_providerKey(std::move(providerKey))
     , m_gameTid(std::move(gameTid)) {
 }
 
-// 模组详情
-
 void StoreModDetailManager::setDetail(api::mod::ModDetail detail) {
     m_detail = std::move(detail);
+    m_selectedFileIndex = 0;
 }
 
 api::mod::ModDetail& StoreModDetailManager::getDetail() {
     return m_detail;
 }
 
-// 点赞/点踩
-
-bool StoreModDetailManager::applyLikeToggle() {
-    m_detail.deviceLiked = !m_detail.deviceLiked;
-    m_detail.likeCount += m_detail.deviceLiked ? 1 : -1;
-    return m_detail.deviceLiked;
-}
-
-bool StoreModDetailManager::applyDislikeToggle() {
-    m_detail.deviceDisliked = !m_detail.deviceDisliked;
-    m_detail.dislikeCount += m_detail.deviceDisliked ? 1 : -1;
-    return m_detail.deviceDisliked;
-}
-
-// 商店下载/更新：根据详情构造本地 ModInfo
-
-ModInfo StoreModDetailManager::buildDownloadedModInfo(std::string modDirName, std::string modDir) const {
+ModInfo StoreModDetailManager::buildDownloadedModInfo(std::string modDirName, std::string modDir, bool isZip) const {
     ModInfo info;
     info.displayName = m_detail.modName;
-    info.type        = m_detail.modType;
+    info.type        = m_detail.modType.empty() ? "other" : m_detail.modType;
     info.description = m_detail.description;
     info.modVersion  = m_detail.modVersion;
     info.gameVersion = m_detail.gameVersion;
     info.author      = m_detail.author;
-    info.authorLink  = m_detail.authorLink;
-    info.size        = format::fileSize(m_detail.fileSize);
+    info.authorLink  = m_detail.authorLink.empty() ? m_detail.profileUrl : m_detail.authorLink;
+    int64_t bytes    = m_detail.fileSize;
+    if (m_selectedFileIndex < m_detail.files.size() && m_detail.files[m_selectedFileIndex].fileSize > 0) {
+        bytes = m_detail.files[m_selectedFileIndex].fileSize;
+    }
+    info.size        = bytes > 0 ? format::fileSize(bytes) : "";
     info.modID       = m_detail.modId;
     info.fileCrc32   = m_detail.fileCrc32;
     info.isInstalled = false;
     info.hasUpdate   = false;
-    info.isZip       = true;
+    info.isZip       = isZip;
     info.dirName     = std::move(modDirName);
     info.path        = std::move(modDir);
     return info;
 }
 
-ModInfo StoreModDetailManager::createDownloadedMod(const std::string& gameDir, std::string modDirName, const std::string& tempZipPath) {
+ModInfo StoreModDetailManager::createDownloadedMod(const std::string& gameDir, std::string modDirName, const std::string& stagedPath, bool isZip) {
     std::string modDir = fs::ensureUniqueDirPath(gameDir + "/" + modDirName);
     modDirName = modDir.substr(modDir.rfind('/') + 1);
-    fs::ensureDir(modDir);
 
-    fs::moveFile(tempZipPath, modDir + "/" + modDirName + ".zip");
+    if (isZip) {
+        fs::ensureDir(modDir);
+        if (!fs::moveFile(stagedPath, modDir + "/" + modDirName + ".zip")) {
+            fs::deleteFile(stagedPath);
+        }
+    } else {
+        if (!fs::moveDir(stagedPath, modDir)) {
+            fs::removeDirAll(stagedPath);
+            fs::ensureDir(modDir);
+        }
+    }
 
     m_detail.downloaded = true;
-
-    return buildDownloadedModInfo(std::move(modDirName), std::move(modDir));
+    return buildDownloadedModInfo(std::move(modDirName), std::move(modDir), isZip);
 }
 
-// 商店下载安装
-
-ModInfo StoreModDetailManager::saveDownloadedMod(const std::string& gameDir, std::string modDirName, const std::string& tempZipPath) {
-    ModInfo info = createDownloadedMod(gameDir, modDirName, tempZipPath);
+ModInfo StoreModDetailManager::saveDownloadedMod(const std::string& gameDir, std::string modDirName, const std::string& stagedPath, bool isZip) {
+    ModInfo info = createDownloadedMod(gameDir, std::move(modDirName), stagedPath, isZip);
 
     JsonFile modJson;
     modJson.load(gameDir + config::modInfoFile);
@@ -91,23 +86,4 @@ ModInfo StoreModDetailManager::saveDownloadedMod(const std::string& gameDir, std
     modJson.save();
 
     return info;
-}
-
-// 留言分页
-
-void StoreModDetailManager::appendCommentPage(api::comment::CommentListResult result) {
-    m_commentPage++;
-    m_commentTotal = result.total;
-    for (auto& comment : result.list) {
-        m_comments.push_back(std::move(comment));
-    }
-}
-
-std::vector<api::comment::Comment>&
-StoreModDetailManager::getComments() {
-    return m_comments;
-}
-
-bool StoreModDetailManager::hasMoreComments() const {
-    return (int)m_comments.size() < m_commentTotal;
 }

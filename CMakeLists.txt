@@ -33,12 +33,12 @@ include(${BOREALIS_LIBRARY}/cmake/toolchain.cmake)
 # ============================================================================
 # 项目信息 (★ 需要修改成你自己的 ★)
 # ============================================================================
-project(NX-Mod-Manager)  # 项目名称
-set(VERSION_MAJOR "3")                       # 主版本号
-set(VERSION_MINOR "9")                       # 次版本号
-set(VERSION_ALTER "9")                       # 修订版本号
+project(NX-Mod-Manager-Reborn)  # Fork project name (reflected in NACP & .nro)
+set(VERSION_MAJOR "1")                       # 主版本号
+set(VERSION_MINOR "0")                       # 次版本号
+set(VERSION_ALTER "0")                       # 修订版本号
 set(VERSION_BUILD "0")                       # 构建号
-set(PROJECT_AUTHOR "TOM")               # 作者名 (显示在 Switch 主菜单)
+set(PROJECT_AUTHOR "Ezerkk")                 # 作者名 (显示在 Switch 主菜单 / hbmenu)
 set(PROJECT_ICON ${CMAKE_CURRENT_SOURCE_DIR}/resources/img/icon.jpg)  # Switch 图标 (256x256 JPG)
 set(PROJECT_RESOURCES ${CMAKE_CURRENT_SOURCE_DIR}/resources)               # 资源目录
 
@@ -93,10 +93,11 @@ list(APPEND MAIN_SRC ${LIB_SRC})
 # ============================================================================
 # Switch 需要链接的系统库
 set(APP_PLATFORM_LIB
-    curl z                        # HTTP 请求 + zlib 压缩
-    glfw3 EGL glapi drm_nouveau  # 图形库
-    nx m                          # Nintendo Switch SDK
-    webp                          # WebP 图片解码
+    archive bz2 lzma lz4 zstd expat     # Universal archive extraction (.zip/.rar/.7z)
+    curl mbedtls mbedx509 mbedcrypto z  # HTTP/HTTPS + zlib
+    glfw3 EGL glapi drm_nouveau         # 图形库
+    nx m                                # Nintendo Switch SDK
+    webp                                # WebP 图片解码
 )
 # Switch 平台封装代码
 list(APPEND MAIN_SRC ${BOREALIS_LIBRARY}/lib/platforms/switch/switch_wrapper.c)
@@ -132,6 +133,8 @@ endif ()
 add_custom_target(${PROJECT_NAME}.nro DEPENDS ${PROJECT_NAME}
     COMMAND ${NX_NACPTOOL_EXE} --create "${PROJECT_NAME}" "${PROJECT_AUTHOR}" "${VERSION_MAJOR}.${VERSION_MINOR}.${VERSION_ALTER}" ${PROJECT_NAME}.nacp --titleid=${PROJECT_TITLEID}
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_RESOURCES} ${CMAKE_BINARY_DIR}/resources
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/resources/data
+    COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/data/tid_map.json ${CMAKE_BINARY_DIR}/resources/data/tid_map.json
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/library/cpp-pinyin/res/dict/mandarin ${CMAKE_BINARY_DIR}/resources/dict/mandarin
     COMMAND ${CMAKE_COMMAND} -E remove_directory ${CMAKE_BINARY_DIR}/resources/font
     COMMAND ${NX_ELF2NRO_EXE} ${PROJECT_NAME}.elf ${PROJECT_NAME}.nro --icon=${PROJECT_ICON} --nacp=${PROJECT_NAME}.nacp --romfsdir=${CMAKE_BINARY_DIR}/resources

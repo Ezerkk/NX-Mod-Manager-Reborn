@@ -28,4 +28,7 @@ DecodedImage decodePng(const uint8_t* data, size_t size);
 /** @brief 将 WebP 二进制数据解码为 RGBA 像素 */
 DecodedImage decodeWebp(const uint8_t* data, size_t size);
 
+/** @brief 自动检测图片格式（WebP/JPEG/PNG）并解码为 RGBA 像素 */
+DecodedImage decodeAuto(const uint8_t* data, size_t size);
+
 } // namespace imageDecoder

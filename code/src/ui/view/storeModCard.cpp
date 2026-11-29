@@ -13,7 +13,8 @@ StoreModCard::StoreModCard() {
     m_icon->setVisibility(brls::Visibility::INVISIBLE);
 
     m_iconLike->setImageFromRes(format::themedIconPath("img/mod/like"));
-    m_iconDislike->setImageFromRes(format::themedIconPath("img/mod/dislike"));
+    m_iconDislike->setVisibility(brls::Visibility::GONE);
+    m_statDislike->setVisibility(brls::Visibility::GONE);
     m_iconDownload->setImageFromRes(format::themedIconPath("img/mod/download"));
     m_iconTime->setImageFromRes(format::themedIconPath("img/mod/time"));
 }

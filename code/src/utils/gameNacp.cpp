@@ -39,6 +39,7 @@ static void decompressNacpLang(NsApplicationControlData* controlData) {
 
     uint16_t compressedSize = 0;
     std::memcpy(&compressedSize, raw, sizeof(uint16_t));
+    if (compressedSize == 0 || compressedSize > NACP_LANG_BLOCK_SIZE - sizeof(uint16_t)) return;
     const uint8_t* compressedData = raw + sizeof(uint16_t);
 
     auto buf = std::make_unique<uint8_t[]>(NACP_DECOMPRESS_BUF_SIZE);
@@ -73,15 +74,21 @@ static uint32_t getGameVersion(uint64_t appId) {
 
 namespace gameNacp {
 
+static bool g_nacpInitialized = false;
+
 void init() {
+    if (g_nacpInitialized) return;
     nsInitialize();
     nxtcInitialize();
+    g_nacpInitialized = true;
 }
 
 void cleanup() {
+    if (!g_nacpInitialized) return;
     nxtcFlushCacheFile();
     nxtcExit();
     nsExit();
+    g_nacpInitialized = false;
 }
 
 GameMetadata getGameNACP(uint64_t appId) {
@@ -172,6 +179,7 @@ std::string getVersion(uint64_t appId) {
     std::string version;
     if (R_FAILED(rc)) return version;
 
+    decompressNacpLang(controlData.get());
     version = controlData->nacp.display_version;
 
     if (jpegSize > sizeof(NacpStruct)) {

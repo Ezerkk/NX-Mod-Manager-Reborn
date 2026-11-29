@@ -3,9 +3,9 @@
  */
 
 #include "core/appUpdater.hpp"
-#include "api/url.hpp"
 #include "common/config.hpp"
 #include "utils/format.hpp"
+#include <borealis/core/application.hpp>
 #include <cstdio>
 #include <switch.h>
 
@@ -68,7 +68,7 @@ const std::string& AppUpdater::publishTime() const {
 
 const std::string& AppUpdater::releaseNotes() const {
     static const std::string empty;
-    auto lang = api::url::getLang();
-    if (lang == "zh-CN" || lang == "zh-TW") return m_releaseNotesZh.empty() ? empty : m_releaseNotesZh;
+    auto lang = brls::Application::getLocale();
+    if (lang == "zh-Hans" || lang == "zh-Hant") return m_releaseNotesZh.empty() ? m_releaseNotesEn : m_releaseNotesZh;
     return m_releaseNotesEn.empty() ? empty : m_releaseNotesEn;
 }

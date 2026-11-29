@@ -1059,7 +1059,7 @@ void ModList::openStoreModDetail() {
     auto& mod = m_modManager.mods()[m_focusedIndex];
     auto& game = m_gameManager.games()[m_gameIndex];
     std::string tid = format::appIdHex(game.appId);
-    Page::pushPage(new StoreModDetail(mod.modID, tid, game.displayName, tid, m_gameManager, nullptr, &m_modManager, game.version, true, true), PageAnimType::SlideFromRight);
+    Page::pushPage(new StoreModDetail(mod.modID, std::to_string(mod.modID), "", tid, game.displayName, tid, m_gameManager, nullptr, &m_modManager, game.version, true, true), PageAnimType::SlideFromRight);
 }
 
 void ModList::setupLocalAddMenu() {

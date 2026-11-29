@@ -13,6 +13,8 @@ builddir
 libromfs-generator
 !.github/
 !.windsurf/
+!.agent/
 *reference*/
+_ref/
 CLAUDE.md
 PROJECT_HANDOFF.md

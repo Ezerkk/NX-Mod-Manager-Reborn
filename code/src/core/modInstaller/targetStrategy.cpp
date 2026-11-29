@@ -164,16 +164,84 @@ private:
     bool m_ipsOnly;                // 是否启用 NRO IPS 的严格文件结构校验
     bool m_collectFromDirs;        // 是否允许仅凭目录结构登记生命周期目标
 };
-//进行策略的注册，注册了/contents，exefs和nro的3个策略方法
-const std::array<const ModInstaller::targets::TargetStrategy*, 3>& strategies() {
+class ArcropolisStrategy final : public ModInstaller::targets::TargetStrategy {
+public:
+    // Match "ultimate/mods/<ModFolder>/..." (for Super Smash Bros. Ultimate ARCropolis mods)
+    bool findKeywordPos(const std::string& path, size_t& pos) const override {
+        size_t searchPos = 0;
+        while ((searchPos = path.find("ultimate/mods", searchPos)) != std::string::npos) {
+            bool leftOk = searchPos == 0 || path[searchPos - 1] == '/';
+            size_t end = searchPos + 13; // strlen("ultimate/mods")
+            bool rightOk = end == path.size() || path[end] == '/';
+            if (leftOk && rightOk) {
+                pos = searchPos;
+                return true;
+            }
+            searchPos = end;
+        }
+        return false;
+    }
+
+    bool acceptsFile(const std::string& path, size_t pos) const override {
+        // Must have at least "ultimate/mods/<ModFolder>/<file>"
+        size_t afterMods = pos + 13;
+        if (afterMods >= path.size() || path[afterMods] != '/') return false;
+        size_t modNameEnd = path.find('/', afterMods + 1);
+        return modNameEnd != std::string::npos && modNameEnd > afterMods + 1 && modNameEnd + 1 < path.size();
+    }
+
+    std::string buildTargetPath(const std::string& path, size_t pos, const std::string&) const override {
+        return "/" + path.substr(pos);
+    }
+
+    void appendTargetDirs(const std::string& path, size_t pos, const std::string&, std::vector<std::string>& dirs) const override {
+        appendUnique(dirs, "/ultimate");
+        appendUnique(dirs, "/ultimate/mods");
+
+        std::string full = "/" + path.substr(pos);
+        if (full.size() <= 14) return; // "/ultimate/mods"
+
+        // Append every intermediate segment in parent-before-child order
+        size_t cur = 15; // after "/ultimate/mods/"
+        while (cur <= full.size()) {
+            size_t next = full.find('/', cur);
+            if (next == std::string::npos) {
+                appendUnique(dirs, full);
+                break;
+            }
+            appendUnique(dirs, full.substr(0, next));
+            cur = next + 1;
+        }
+    }
+
+    bool collectsManagedTargetsFromDirs() const override {
+        return true;
+    }
+
+    void appendManagedTargets(const std::string& path, size_t pos, const std::string&, std::vector<ModInstaller::targets::ManagedTarget>& targets) const override {
+        size_t afterMods = pos + 13;
+        if (afterMods >= path.size() || path[afterMods] != '/') return;
+        size_t nameStart = afterMods + 1;
+        size_t nameEnd = path.find('/', nameStart);
+        std::string modFolder = path.substr(nameStart, nameEnd - nameStart);
+        if (modFolder.empty()) return;
+
+        appendUnique(targets, ModInstaller::targets::ManagedTargetKind::ArcropolisDirectory, "/ultimate/mods/" + modFolder);
+    }
+};
+
+// 进行策略的注册，注册了 /contents、exefs_patches、nro_patches 与 ARCropolis (ultimate/mods) 策略
+const std::array<const ModInstaller::targets::TargetStrategy*, 4>& strategies() {
     // 策略对象无状态，使用静态实例避免每次扫描重复构造。
     static const ContentsStrategy contents;
     static const AtmospherePatchStrategy exefsPatches("exefs_patches", false, true);
     static const AtmospherePatchStrategy nroPatches("nro_patches", true, false);
-    static const std::array<const ModInstaller::targets::TargetStrategy*, 3> all = {
+    static const ArcropolisStrategy arcropolis;
+    static const std::array<const ModInstaller::targets::TargetStrategy*, 4> all = {
         &contents,
         &exefsPatches,
-        &nroPatches
+        &nroPatches,
+        &arcropolis
     };
     return all;
 }

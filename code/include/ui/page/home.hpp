@@ -154,9 +154,6 @@ private:
     /** @brief 重置状态流程 */
     void resetState();
 
-    /** @brief 设置用户昵称 */
-    void setNickname();
-
     /** @brief 创建更新详情内容 */
     brls::Box* createUpdateDetailBox();
 

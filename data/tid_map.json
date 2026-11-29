@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "description": "Static mapping from Nintendo Switch Title ID (TID) to GameBanana Game ID for NX-Mod-Manager-Reborn (maintained by Ezerkk).",
+  "games": {
+    "0100F2C0115B6000": {
+      "name": "The Legend of Zelda: Tears of the Kingdom",
+      "gamebananaId": 19597
+    },
+    "01007EF00011E000": {
+      "name": "The Legend of Zelda: Breath of the Wild",
+      "gamebananaId": 5856
+    },
+    "01006A800016E000": {
+      "name": "Super Smash Bros. Ultimate",
+      "gamebananaId": 6463
+    },
+    "0100152000022000": {
+      "name": "Mario Kart 8 Deluxe",
+      "gamebananaId": 6009
+    },
+    "0100000000010000": {
+      "name": "Super Mario Odyssey",
+      "gamebananaId": 6164
+    },
+    "010015100B514000": {
+      "name": "Super Mario Bros. Wonder",
+      "gamebananaId": 19329
+    },
+    "0100A3D008C5C000": {
+      "name": "Pokemon Scarlet",
+      "gamebananaId": 16597
+    },
+    "01008F6008C5E000": {
+      "name": "Pokemon Violet",
+      "gamebananaId": 16597
+    },
+    "01001F5010DFA000": {
+      "name": "Pokemon Legends: Arceus",
+      "gamebananaId": 16147
+    },
+    "0100ABF008968000": {
+      "name": "Pokemon Sword",
+      "gamebananaId": 7676
+    },
+    "01008DB008C2C000": {
+      "name": "Pokemon Shield",
+      "gamebananaId": 7676
+    },
+    "0100000011D90000": {
+      "name": "Pokemon Brilliant Diamond",
+      "gamebananaId": 14783
+    },
+    "010018E011D92000": {
+      "name": "Pokemon Shining Pearl",
+      "gamebananaId": 14783
+    },
+    "01006F8002326000": {
+      "name": "Animal Crossing: New Horizons",
+      "gamebananaId": 8394
+    },
+    "0100C2500FC20000": {
+      "name": "Splatoon 3",
+      "gamebananaId": 16588
+    },
+    "0100A6301214E000": {
+      "name": "Fire Emblem Engage",
+      "gamebananaId": 17832
+    },
+    "010093801237C000": {
+      "name": "Metroid Dread",
+      "gamebananaId": 14275
+    }
+  }
+}

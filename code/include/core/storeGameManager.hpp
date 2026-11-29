@@ -52,6 +52,9 @@ public:
     /** @brief 获取已安装 TID 的 JSON 字符串 */
     const std::string& tidsJson() const;
 
+    /** @brief 获取已安装游戏 TID 列表 */
+    const std::vector<uint64_t>& installedTids() const;
+
     /**
      * @brief 根据 TID 查找商店游戏
      * @param tid 游戏 TID
@@ -65,5 +68,6 @@ private:
     int m_total = 0;                                  // 服务器游戏总数
     GameFilterMode m_filterMode = GameFilterMode::All; // 当前筛选模式
     std::string m_tidsJson;                           // 本机已安装游戏 TID JSON
+    std::vector<uint64_t> m_installedTidsList;        // 本机已安装游戏 TID 列表
     std::unordered_set<uint64_t> m_installedTids;     // 本机已安装游戏 TID 集合
 };

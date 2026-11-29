@@ -50,6 +50,7 @@ private:
     bool m_iconChecking = false;                         // 是否正在执行图标校验
     std::string m_keyword;                               // 当前搜索关键词
     ContextMenuPage m_filterMenu{brls::getStr("page/storeGameList/filterTitle")}; // 筛选菜单
+    ContextMenuPage m_sourceMenu{brls::getStr("page/storeGameList/sourceTitle")}; // 商店数据源菜单
     GameManager& m_gameManager;                          // 游戏数据管理（Home 持有，引用传递）
 
     /**
@@ -65,6 +66,9 @@ private:
 
     /** @brief 初始化筛选菜单 */
     void setupFilterMenu();
+
+    /** @brief 切换商店数据源 */
+    void switchSource();
 
     /** @brief B 键：有搜索词时重置搜索，否则返回主页 */
     bool handleBackOrResetSearch();

@@ -42,6 +42,7 @@ void StoreModManager::resetFilter() {
     m_sort = "latest";
     m_version.clear();
     m_modType.clear();
+    m_categoryLabel.clear();
 }
 
 void StoreModManager::setSort(const std::string& sort) {

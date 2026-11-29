@@ -508,13 +508,6 @@ void Home::resetState() {
     LongPressDialog::show(createResetStateBox(), brls::getStr("page/home/resetStateBtn"), 3.0f, onConfirm, [] { LongPressDialog::close(); });
 }
 
-void Home::setNickname() {
-    std::string current = Settings::getString("modShop", "nickname");
-    std::string name = keyboard::showText(brls::getStr("page/home/inputNickname"), brls::getStr("page/home/inputNickname"), current, 32);
-    if (name.empty()) return;
-    Settings::setString("modShop", "nickname", name);
-}
-
 void Home::setupGameManageMenu() {
     m_gameManageMenu.setIcon(format::themedIconPath("img/menu/manager"));
 
@@ -561,12 +554,6 @@ void Home::setupSettingsMenu() {
     m_basicSettingsMenu.setIcon(format::themedIconPath("img/menu/setting"));
     m_advancedSettingsMenu.setIcon(format::themedIconPath("img/menu/otherSetting"));
     m_assistFeaturesMenu.setIcon(format::themedIconPath("img/menu/otherF"));
-
-    auto& nicknameItem = m_basicSettingsMenu.addAction(brls::getStr("page/home/nickname"), brls::getStr("page/home/nicknameDesc"));
-    nicknameItem.setIcon(format::themedIconPath("img/menu/userNanme"));
-    nicknameItem.setBadge([]{ return Settings::getString("modShop", "nickname", brls::getStr("page/home/anonymousUser")); });
-    nicknameItem.onSelected([this]{ setNickname(); });
-    nicknameItem.setStayOpen();
 
     auto& langItem = m_basicSettingsMenu.addSubmenu(brls::getStr("page/home/language"), brls::getStr("page/home/languageDesc"));
     langItem.setIcon(format::themedIconPath("img/menu/language"));
@@ -958,16 +945,9 @@ brls::Box* Home::createUpdateDetailBox() {
     update.addTitle(updateTitle);
     update.addBody(updateBody);
 
-    auto& support = content.addEntry();
-    support.addTitle(brls::getStr("page/home/updateDialogSupport"));
-    support.addBody(brls::getStr("page/home/updateDialogSupportDesc"));
-    support.addQr(config::donateWechatQr, brls::getStr("page/home/updateDialogQrWechat"));
-    support.addQr(config::donatePaypalQr, brls::getStr("page/home/updateDialogQrPaypal"));
-
     auto& community = content.addEntry();
     community.addTitle(brls::getStr("page/home/updateDialogCommunity"));
-    community.addQr(config::communityQqQr, brls::getStr("page/home/updateDialogQrQQ"));
-    community.addQr(config::communityDiscordQr, brls::getStr("page/home/updateDialogQrDiscord"));
+    community.addQr(config::projectGithubUrl, brls::getStr("page/help/qrGithub"));
 
     auto& changelog = content.addEntry();
     changelog.addTitle(brls::getStr("page/home/updateDialogChangelog"));
@@ -1078,16 +1058,9 @@ brls::Box* Home::createFirstLaunchBox() {
     disclaimer.addTitle(brls::getStr("page/home/firstLaunchDisclaimerTitle"));
     disclaimer.addBody(brls::getStr("page/home/firstLaunchDisclaimerBody"));
 
-    auto& support = content.addEntry();
-    support.addTitle(brls::getStr("page/home/updateDialogSupport"));
-    support.addBody(brls::getStr("page/home/updateDialogSupportDesc"));
-    support.addQr(config::donateWechatQr, brls::getStr("page/home/updateDialogQrWechat"));
-    support.addQr(config::donatePaypalQr, brls::getStr("page/home/updateDialogQrPaypal"));
-
     auto& community = content.addEntry();
     community.addTitle(brls::getStr("page/home/updateDialogCommunity"));
-    community.addQr(config::communityQqQr, brls::getStr("page/home/updateDialogQrQQ"));
-    community.addQr(config::communityDiscordQr, brls::getStr("page/home/updateDialogQrDiscord"));
+    community.addQr(config::projectGithubUrl, brls::getStr("page/help/qrGithub"));
 
     return LongTextBox::create(content);
 }

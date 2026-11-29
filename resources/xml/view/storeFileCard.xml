@@ -1,0 +1,57 @@
+<!--
+    StoreFileCard - Store downloadable file & compatibility inspection card
+-->
+
+<brls:Box
+    width="auto"
+    height="auto"
+    axis="column"
+    focusable="true"
+    paddingTop="18"
+    paddingBottom="18"
+    paddingLeft="18"
+    paddingRight="18"
+    backgroundColor="@theme/app/cardBg"
+    cornerRadius="10"
+    highlightCornerRadius="10"
+    shadowType="generic">
+
+    <!-- Row 1: File name + File size -->
+    <brls:Box
+        width="auto"
+        height="auto"
+        axis="row"
+        justifyContent="spaceBetween"
+        alignItems="center">
+
+        <brls:Label
+            id="storeFileCard/name"
+            width="auto"
+            height="auto"
+            fontSize="20"
+            singleLine="true"
+            shrink="1"
+            marginRight="12"/>
+
+        <brls:Label
+            id="storeFileCard/size"
+            width="auto"
+            height="auto"
+            fontSize="18"
+            textColor="@theme/app/textSecondary"
+            singleLine="true"
+            shrink="0"/>
+
+    </brls:Box>
+
+    <!-- Row 2: Compatibility badge & description -->
+    <brls:Label
+        id="storeFileCard/meta"
+        width="auto"
+        height="auto"
+        fontSize="17"
+        singleLine="false"
+        textColor="@theme/app/textSecondary"
+        marginTop="12"/>
+
+</brls:Box>

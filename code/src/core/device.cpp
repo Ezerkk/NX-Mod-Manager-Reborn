@@ -27,10 +27,11 @@ HeapUsage getHeapUsage() {
 namespace deviceInfo::Network {
 
 bool isAvailable() {
-    NifmInternetConnectionType type;
-    u32 strength;
-    NifmInternetConnectionStatus status;
-    return nifmGetInternetConnectionStatus(&type, &strength, &status) == 0;
+    NifmInternetConnectionType type = NifmInternetConnectionType_WiFi;
+    u32 strength = 0;
+    NifmInternetConnectionStatus status = NifmInternetConnectionStatus_ConnectingUnknown1;
+    return R_SUCCEEDED(nifmGetInternetConnectionStatus(&type, &strength, &status)) &&
+           status == NifmInternetConnectionStatus_Connected;
 }
 
 } // namespace deviceInfo::Network
@@ -56,38 +57,62 @@ uint64_t getDeviceId() {
 
 namespace deviceControl::HomeButton {
 
+static bool g_homeBlocked = false;
+static bool g_hiddbgActive = false;
+static bool g_hidsysActive = false;
+
 void disable() {
+    if (g_homeBlocked) return;
     if (__nx_applet_type == AppletType_Application) {
         appletBeginBlockingHomeButtonShortAndLongPressed(0);
+        g_homeBlocked = true;
     } else {
-        hiddbgInitialize();
-        hidsysInitialize();
-        hiddbgDeactivateHomeButton();
+        if (R_SUCCEEDED(hiddbgInitialize())) g_hiddbgActive = true;
+        if (R_SUCCEEDED(hidsysInitialize())) g_hidsysActive = true;
+        if (g_hiddbgActive) {
+            hiddbgDeactivateHomeButton();
+            g_homeBlocked = true;
+        } else {
+            if (g_hidsysActive) { hidsysExit(); g_hidsysActive = false; }
+        }
     }
 }
 
 void enable() {
+    if (!g_homeBlocked) return;
     if (__nx_applet_type == AppletType_Application) {
         appletEndBlockingHomeButtonShortAndLongPressed();
     } else {
-        hidsysActivateHomeButton();
-        hidsysExit();
-        hiddbgExit();
+        if (g_hidsysActive) {
+            hidsysActivateHomeButton();
+            hidsysExit();
+            g_hidsysActive = false;
+        }
+        if (g_hiddbgActive) {
+            hiddbgExit();
+            g_hiddbgActive = false;
+        }
     }
+    g_homeBlocked = false;
 }
 
 } // namespace deviceControl::HomeButton
 
 namespace deviceControl::CpuBoost {
 
+static bool g_boostActive = false;
+
 void enableFastLoad() {
     if (!Settings::getBool("Performance", "cpuBoost", true)) return;
-    appletSetCpuBoostMode(ApmCpuBoostMode_FastLoad);
+    if (R_SUCCEEDED(appletSetCpuBoostMode(ApmCpuBoostMode_FastLoad))) {
+        g_boostActive = true;
+    }
 }
 
 void disable() {
-    if (!Settings::getBool("Performance", "cpuBoost", true)) return;
+    if (!g_boostActive) return;
     appletSetCpuBoostMode(ApmCpuBoostMode_Normal);
+    g_boostActive = false;
 }
 
 } // namespace deviceControl::CpuBoost

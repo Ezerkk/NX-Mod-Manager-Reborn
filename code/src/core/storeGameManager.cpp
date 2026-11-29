@@ -30,6 +30,7 @@ bool StoreGameManager::hasMore() const {
 
 void StoreGameManager::cacheInstalledTids() {
     auto tids = gameNacp::getInstalledGameTids();
+    m_installedTidsList = tids;
     m_installedTids = {tids.begin(), tids.end()};
     m_tidsJson = "[";
     for (size_t i = 0; i < tids.size(); i++) {
@@ -53,6 +54,10 @@ int StoreGameManager::currentPage() const {
 
 const std::string& StoreGameManager::tidsJson() const {
     return m_tidsJson;
+}
+
+const std::vector<uint64_t>& StoreGameManager::installedTids() const {
+    return m_installedTidsList;
 }
 
 void StoreGameManager::reset() {

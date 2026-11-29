@@ -53,8 +53,17 @@ public:
     /** @brief 获取版本筛选 */
     const std::string& getVersion() const { return m_version; }
 
-    /** @brief 获取模组类型筛选 */
+    /** @brief 获取模组类型/分类 ID 筛选 */
     const std::string& getModType() const { return m_modType; }
+
+    /** @brief 获取当前分类显示名称 */
+    const std::string& getCategoryLabel() const { return m_categoryLabel; }
+
+    /** @brief 设置分类筛选（ID + 显示名称） */
+    void setCategory(const std::string& categoryId, const std::string& label) {
+        m_modType = categoryId;
+        m_categoryLabel = label;
+    }
 
     /**
      * @brief 设置排序方式
@@ -86,9 +95,10 @@ private:
     int m_currentPage = 0;                         // 当前已加载页码
     int m_total = 0;                               // 服务器模组总数
 
-    // 筛选条件（默认值与 Web 前端一致）
+    // 筛选条件
     std::string m_sort = "latest";
     std::string m_keyword;
     std::string m_version;
     std::string m_modType;
+    std::string m_categoryLabel;
 };

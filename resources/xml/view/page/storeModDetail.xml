@@ -1,6 +1,6 @@
 <!--
-    StoreModDetail - 商店模组详情页面
-    左卡片（模组信息+描述） + 中卡片（截图） + 右卡片（留言板）
+    StoreModDetail - Online store mod/cheat detail page
+    Left card (info + description) + Middle card (screenshots + download) + Right card (downloadable files & compatibility)
 -->
 
     <brls:Box
@@ -9,7 +9,7 @@
         height="100%"
         axis="row">
 
-        <!-- 左卡片：模组信息 + 描述 (40%) -->
+        <!-- Left card: Mod info + description (40%) -->
         <brls:Box
             id="storeModDetail/leftCard"
             width="40%"
@@ -29,7 +29,6 @@
             highlightCornerRadius="10"
             shadowType="generic">
 
-            <!-- 加载提示（占满卡片，隐藏后兄弟元素自然填充） -->
             <brls:Label
                 id="storeModDetail/leftLoading"
                 width="auto"
@@ -41,7 +40,6 @@
                 horizontalAlign="center"
                 verticalAlign="center"/>
 
-            <!-- 内容区（加载完成后显示） -->
             <brls:Box
                 id="storeModDetail/leftContent"
                 width="100%"
@@ -50,7 +48,6 @@
                 axis="column"
                 visibility="gone">
 
-                <!-- 图标 + 右侧（名称 + 统计） -->
                 <brls:Box
                     width="auto"
                     height="auto"
@@ -73,7 +70,6 @@
                         justifyContent="center"
                         grow="1">
 
-                        <!-- 模组名称 + 已安装标识 -->
                         <brls:Box
                             width="auto"
                             height="auto"
@@ -117,7 +113,7 @@
                             </brls:Box>
                         </brls:Box>
 
-                        <!-- 统计数据（图标 + 数字） -->
+                        <!-- Read-only stats (likes, downloads, upload time) -->
                         <brls:Box
                             width="auto"
                             height="auto"
@@ -126,13 +122,10 @@
                             marginTop="15">
 
                             <brls:Image id="storeModDetail/iconLike" width="18" height="18" marginRight="6"/>
-                            <brls:Label id="storeModDetail/statLike" width="auto" height="auto" fontSize="18" textColor="@theme/app/textSecondary" singleLine="true" marginRight="12"/>
-
-                            <brls:Image id="storeModDetail/iconDislike" width="18" height="18" marginRight="6"/>
-                            <brls:Label id="storeModDetail/statDislike" width="auto" height="auto" fontSize="18" textColor="@theme/app/textSecondary" singleLine="true" marginRight="12"/>
+                            <brls:Label id="storeModDetail/statLike" width="auto" height="auto" fontSize="18" textColor="@theme/app/textSecondary" singleLine="true" marginRight="14"/>
 
                             <brls:Image id="storeModDetail/iconDownload" width="18" height="18" marginRight="6"/>
-                            <brls:Label id="storeModDetail/statDownload" width="auto" height="auto" fontSize="18" textColor="@theme/app/textSecondary" singleLine="true" marginRight="12"/>
+                            <brls:Label id="storeModDetail/statDownload" width="auto" height="auto" fontSize="18" textColor="@theme/app/textSecondary" singleLine="true" marginRight="14"/>
 
                             <brls:Image id="storeModDetail/iconTime" width="18" height="18" marginRight="6"/>
                             <brls:Label id="storeModDetail/statTime" width="auto" height="auto" fontSize="18" textColor="@theme/app/textSecondary" singleLine="true"/>
@@ -143,7 +136,7 @@
 
                 </brls:Box>
 
-                <!-- 胶囊标签行 -->
+                <!-- Capsule tags -->
                 <brls:Box
                     id="storeModDetail/tagRow"
                     width="auto"
@@ -199,7 +192,6 @@
 
                 </brls:Box>
 
-                <!-- MOD 描述 -->
                 <SectionTitle marginTop="12">
 
                     <brls:Label
@@ -238,7 +230,6 @@
 
             </brls:Box>
 
-            <!-- 底部滚动提示遮罩（覆盖完整卡片宽度） -->
             <ScrollHint
                 id="storeModDetail/scrollHint"
                 height="89"
@@ -251,7 +242,7 @@
 
         </brls:Box>
 
-        <!-- 中区域：截图 + 按钮 (25%) -->
+        <!-- Middle column: Screenshots + Download button (25%) -->
         <brls:Box
             id="storeModDetail/middleCard"
             width="25%"
@@ -262,7 +253,6 @@
             marginLeft="18"
             marginRight="0">
 
-            <!-- 截图卡片 (83%) -->
             <brls:Box
                 id="storeModDetail/screenshotCard"
                 width="auto"
@@ -296,7 +286,6 @@
                     justifyContent="spaceEvenly"
                     alignItems="center">
 
-                    <!-- 截图一加载骨架 -->
                     <SkeletonView
                         id="storeModDetail/screenshotSkeleton1"
                         width="100%"
@@ -311,7 +300,6 @@
                         scalingType="fit"
                         visibility="gone"/>
 
-                    <!-- 截图二加载骨架 -->
                     <SkeletonView
                         id="storeModDetail/screenshotSkeleton2"
                         width="100%"
@@ -330,7 +318,7 @@
 
             </brls:Box>
 
-            <!-- 按钮卡片 (17%) -->
+            <!-- Action card: Download only (old private-server Like/Dislike/Comment removed) -->
             <brls:Box
                 id="storeModDetail/buttonCard"
                 width="auto"
@@ -347,23 +335,13 @@
                 highlightCornerRadius="10"
                 shadowType="generic">
 
-                <!-- 点赞按钮 -->
-                <CircleButton id="storeModDetail/buttonLike" icon="img/mod/like" selectedIcon="img/mod/like-done.png"/>
-
-                <!-- 踩按钮 -->
-                <CircleButton id="storeModDetail/buttonDislike" icon="img/mod/dislike" selectedIcon="img/mod/dislike-done.png" marginLeft="20"/>
-
-                <!-- 下载按钮 -->
-                <CircleButton id="storeModDetail/buttonDownload" icon="img/mod/download" marginLeft="20"/>
-
-                <!-- 评论按钮 -->
-                <CircleButton id="storeModDetail/buttonComment" icon="img/mod/comment" marginLeft="20"/>
+                <CircleButton id="storeModDetail/buttonDownload" icon="img/mod/download"/>
 
             </brls:Box>
 
         </brls:Box>
 
-        <!-- 右卡片：留言板 -->
+        <!-- Right column: Downloadable files & compatibility inspection -->
         <brls:Box
             id="storeModDetail/rightCard"
             width="auto"
@@ -375,7 +353,6 @@
             marginLeft="18"
             marginRight="40">
 
-            <!-- 加载/空状态卡片（加载中 or 暂无留言） -->
             <brls:Box
                 id="storeModDetail/rightHintCard"
                 width="auto"
@@ -399,9 +376,8 @@
 
             </brls:Box>
 
-            <!-- 留言列表 -->
             <RecyclingGrid
-                id="storeModDetail/commentGrid"
+                id="storeModDetail/fileGrid"
                 width="auto"
                 height="auto"
                 grow="1"

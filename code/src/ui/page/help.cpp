@@ -216,39 +216,36 @@ HelpEntry& Help::addEntry(const std::string& title) {
 
 void Help::buildEntries() {
     auto& a = addEntry(brls::getStr("page/help/entryIntro"));
-    a.addText("NX Mod Manager", brls::getStr("page/help/introDesc"));
+    a.addText("NX Mod Manager Reborn", brls::getStr("page/help/introDesc"));
     a.addText(brls::getStr("page/help/introHighlights"), brls::getStr("page/help/introHighlightsDesc"));
+
+    auto& credits = addEntry(brls::getStr("page/help/entryCredits"));
+    credits.addText(brls::getStr("page/help/creditsMaintainer"), brls::getStr("page/help/creditsMaintainerDesc"));
+    credits.addText(brls::getStr("page/help/creditsOriginal"), brls::getStr("page/help/creditsOriginalDesc"));
+    credits.addText(brls::getStr("page/help/creditsLicense"), brls::getStr("page/help/creditsLicenseDesc"));
+    credits.addQr(config::projectGithubUrl, brls::getStr("page/help/qrForkGithub"));
+    credits.addQr(config::upstreamGithubUrl, brls::getStr("page/help/qrUpstreamGithub"));
 
     auto& ab = addEntry(brls::getStr("page/help/entryDisclaimer"));
     ab.addText(brls::getStr("page/help/disclaimerSoftware"), brls::getStr("page/help/disclaimerSoftwareDesc"));
     ab.addText(brls::getStr("page/help/disclaimerService"), brls::getStr("page/help/disclaimerServiceDesc"));
     ab.addText(brls::getStr("page/help/disclaimerCopyright"), brls::getStr("page/help/disclaimerCopyrightDesc"));
 
-    auto& ac = addEntry(brls::getStr("page/help/entryDonate"));
-    ac.addText(brls::getStr("page/help/donateStatement"), brls::getStr("page/help/donateStatementDesc"));
-    ac.addQr(config::donateWechatQr, brls::getStr("page/help/qrWechat"));
-    ac.addQr("https://qr.alipay.com/fkx14502q4ewflegde4xmd9", brls::getStr("page/help/qrAlipay"));
-    ac.addQr(config::donatePaypalQr, brls::getStr("page/help/qrPaypal"));
-
     auto& ad = addEntry(brls::getStr("page/help/entryFeedback"));
     ad.addText(brls::getStr("page/help/feedbackInfo"), brls::getStr("page/help/feedbackInfoDesc"));
     ad.addText(brls::getStr("page/help/feedbackRequire"), brls::getStr("page/help/feedbackRequireDesc"));
     ad.addQr(config::projectGithubUrl, brls::getStr("page/help/qrGithub"));
-    ad.addQr(config::communityQqQr, brls::getStr("page/help/qrQQ"));
-    ad.addQr(config::communityDiscordQr, brls::getStr("page/help/qrDiscord"));
 
     auto& b = addEntry(brls::getStr("page/help/entryGuide"));
     b.addText(brls::getStr("page/help/guideIntro"), brls::getStr("page/help/guideIntroDesc"));
     b.addText(brls::getStr("page/help/guideAddGame"), brls::getStr("page/help/guideAddGameDesc"));
     b.addText(brls::getStr("page/help/guideTransfer"), brls::getStr("page/help/guideTransferDesc"));
     b.addText(brls::getStr("page/help/guideInstall"), brls::getStr("page/help/guideInstallDesc"));
-    b.addQr(config::guideBilibiliUrl, brls::getStr("page/help/qrBilibili"));
     b.addQr(config::projectGithubUrl, brls::getStr("page/help/qrGithub"));
 
     auto& c = addEntry(brls::getStr("page/help/entryFaq"));
     c.addText(brls::getStr("page/help/faqModFormat"), brls::getStr("page/help/faqModFormatDesc"));
     c.addText(brls::getStr("page/help/faqTransfer"), brls::getStr("page/help/faqTransferDesc"));
-    c.addText(brls::getStr("page/help/faqUpload"), brls::getStr("page/help/faqUploadDesc"));
     c.addText(brls::getStr("page/help/faqTransitEmpty"), brls::getStr("page/help/faqTransitEmptyDesc"));
     c.addText(brls::getStr("page/help/faqNetwork"), brls::getStr("page/help/faqNetworkDesc"));
     c.addText(brls::getStr("page/help/faqInvalidMod"), brls::getStr("page/help/faqInvalidModDesc"));

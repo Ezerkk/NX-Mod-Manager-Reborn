@@ -185,13 +185,14 @@ public:
     void addModFromStore(ModInfo info);
 
     /**
-     * @brief 商店更新：保留原索引、旧目录和旧 zip 名，替换 zip 内容和元数据
+     * @brief 商店更新：保留原索引与旧目录，替换 ZIP 或解压目录内容和元数据
      * @param index mod 索引
      * @param info 新 mod 信息
-     * @param tempZipPath 下载完成的临时 zip 路径
+     * @param stagedPath 下载完成的临时 ZIP 路径或解压目录路径
+     * @param isZip true=ZIP 文件，false=已解压目录
      * @return 是否更新成功
      */
-    bool updateModFromStore(int index, ModInfo info, const std::string& tempZipPath);
+    bool updateModFromStore(int index, ModInfo info, const std::string& stagedPath, bool isZip = true);
 
     /**
      * @brief 设置待聚焦 modID（商店下载后设置，ModList::onResume 消费）

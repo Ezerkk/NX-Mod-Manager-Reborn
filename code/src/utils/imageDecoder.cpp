@@ -53,4 +53,14 @@ DecodedImage decodeWebp(const uint8_t* data, size_t size) {
     return image;
 }
 
+DecodedImage decodeAuto(const uint8_t* data, size_t size) {
+    if (!data || size < 4) return {};
+    if (size >= 12 &&
+        data[0] == 'R' && data[1] == 'I' && data[2] == 'F' && data[3] == 'F' &&
+        data[8] == 'W' && data[9] == 'E' && data[10] == 'B' && data[11] == 'P') {
+        return decodeWebp(data, size);
+    }
+    return decodeStb(data, size);
+}
+
 } // namespace imageDecoder

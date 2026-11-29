@@ -8,7 +8,11 @@
 #include "common/settings.hpp"
 #include "common/config.hpp"
 #include "core/audio.hpp"
+#include "core/device.hpp"
 #include "core/frameQueue.hpp"
+#include "store/gameBananaProvider.hpp"
+#include "store/githubCheatsProvider.hpp"
+#include "store/storeProviderRegistry.hpp"
 #include "ui/activity/shellActivity.hpp"
 #include "ui/page/home.hpp"
 #include "ui/page/search.hpp"
@@ -27,6 +31,7 @@
 #include "utils/gameNacp.hpp"
 #include "utils/http.hpp"
 #include "utils/pinYinCvt.hpp"
+#include "utils/threadPool.hpp"
 #include <borealis.hpp>
 #include <cstdlib>
 #include <string>
@@ -47,6 +52,10 @@ int main(int argc, char* argv[]) {
     // 初始化 HTTP 模块
     http::init();
 
+    // 注册在线商店提供者 (GameBanana Mods + GitHub Cheats)
+    StoreProviderRegistry::instance().registerProvider(std::make_shared<GameBananaProvider>());
+    StoreProviderRegistry::instance().registerProvider(std::make_shared<GitHubCheatsProvider>());
+
     // 初始化 NACP 服务
     gameNacp::init();
 
@@ -57,7 +66,7 @@ int main(int argc, char* argv[]) {
     // 初始化拼音引擎（加载字典）
     pinYinCvt::init();
 
-    brls::Application::createWindow("NX Mod Manager");
+    brls::Application::createWindow("NX Mod Manager Reborn");
 
     // 初始化全局逐帧任务队列
     FrameQueue::initialize();
@@ -107,8 +116,15 @@ int main(int argc, char* argv[]) {
     while (brls::Application::mainLoop()) {
     }
 
-    // 关闭全局逐帧任务队列
+    // Strict teardown order for HOS 21.x–23.5.0+ stability:
+    // 1. Abort any in-flight HTTP transfers immediately so worker threads exit without stalling
+    // 2. Join all background worker threads before tearing down HTTP/NACP services
+    // 3. Shutdown FrameQueue, restore CPU/HomeButton state, flush NACP cache, cleanup libcurl
+    http::cancelAll();
+    ThreadPool::instance().shutdown();
     FrameQueue::shutdown();
+    deviceControl::CpuBoost::disable();
+    deviceControl::HomeButton::enable();
     gameNacp::cleanup();
     http::cleanup();
 

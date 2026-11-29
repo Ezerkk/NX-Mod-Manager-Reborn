@@ -239,4 +239,167 @@ inline bool isSafeRelativePath(const char* path) {
     return !segmentEmpty;
 }
 
+/**
+ * @brief Check if a FAT32 path segment matches a Windows/FAT32 reserved device name
+ */
+inline bool isReservedFat32Name(const std::string& segment) {
+    if (segment.empty()) return false;
+    size_t dot = segment.find('.');
+    std::string stem = (dot == std::string::npos) ? segment : segment.substr(0, dot);
+    std::string upper;
+    upper.reserve(stem.size());
+    for (unsigned char c : stem) {
+        if (c >= 'a' && c <= 'z') upper.push_back(static_cast<char>(c - 'a' + 'A'));
+        else upper.push_back(static_cast<char>(c));
+    }
+    if (upper == "CON" || upper == "PRN" || upper == "AUX" || upper == "NUL") return true;
+    if (upper.size() == 4 && (upper.compare(0, 3, "COM") == 0 || upper.compare(0, 3, "LPT") == 0)) {
+        char d = upper[3];
+        if (d >= '1' && d <= '9') return true;
+    }
+    return false;
+}
+
+/**
+ * @brief Sanitize any UTF-8 string into a FAT32-safe filename or directory segment.
+ *
+ * Unlike safeDirName(), this strips emojis / unsupported non-ASCII characters instead of
+ * discarding the whole string, transliterates Latin diacritics, removes forbidden FAT32
+ * characters, avoids reserved device names, trims leading/trailing spaces & dots, and
+ * bounds length cleanly.
+ */
+inline std::string sanitizeFat32Name(const std::string& name, size_t maxLen = 64, bool allowComma = false, bool preserveExt = false) {
+    std::string result;
+    result.reserve(name.size());
+    const char* s = name.c_str();
+    size_t len = name.size();
+
+    bool prevSpace = false;
+    for (size_t i = 0; i < len;) {
+        char32_t cp = 0;
+        size_t n = decodeUtf8(s, len, i, cp);
+        if (n == 0) {
+            ++i;
+            continue;
+        }
+        i += n;
+
+        if (const char* mapped = lookupMap(cp)) {
+            for (const char* p = mapped; *p; ++p) {
+                char mc = *p;
+                if (mc == '/' || mc == '\\' || mc == '<' || mc == '>' || mc == ':' ||
+                    mc == '"' || mc == '|' || mc == '?' || mc == '*' || (!allowComma && mc == ',')) {
+                    continue;
+                }
+                if (mc == ' ') {
+                    if (!prevSpace && !result.empty()) result.push_back(' ');
+                    prevSpace = true;
+                } else {
+                    result.push_back(mc);
+                    prevSpace = false;
+                }
+            }
+            continue;
+        }
+
+        if (cp < 0x20 || cp > 0x7E) continue;
+
+        char c = static_cast<char>(cp);
+        if (c == '/' || c == '\\' || c == '<' || c == '>' || c == ':' ||
+            c == '"' || c == '|' || c == '?' || c == '*' || (!allowComma && c == ',')) {
+            continue;
+        }
+
+        if (c == ' ') {
+            if (!prevSpace && !result.empty()) result.push_back(' ');
+            prevSpace = true;
+        } else {
+            result.push_back(c);
+            prevSpace = false;
+        }
+    }
+
+    // Trim leading spaces/dots (unless this is a hidden dotfile? FAT32 mod names shouldn't start with '.')
+    size_t start = 0;
+    while (start < result.size() && (result[start] == ' ' || result[start] == '.')) ++start;
+    if (start > 0) result.erase(0, start);
+
+    // Trim trailing spaces and dots (illegal on FAT32/Windows)
+    while (!result.empty() && (result.back() == ' ' || result.back() == '.')) result.pop_back();
+
+    if (result.empty()) return "";
+
+    if (isReservedFat32Name(result)) {
+        result.insert(result.begin(), '_');
+    }
+
+    if (maxLen > 0 && result.size() > maxLen) {
+        if (preserveExt) {
+            size_t dot = result.rfind('.');
+            if (dot != std::string::npos && dot > 0 && (result.size() - dot) <= 12 && (result.size() - dot) < maxLen) {
+                std::string ext = result.substr(dot);
+                std::string stem = result.substr(0, maxLen - ext.size());
+                while (!stem.empty() && (stem.back() == ' ' || stem.back() == '.')) stem.pop_back();
+                result = stem.empty() ? ("file" + ext) : (stem + ext);
+            } else {
+                result.resize(maxLen);
+            }
+        } else {
+            result.resize(maxLen);
+        }
+        while (!result.empty() && (result.back() == ' ' || result.back() == '.')) result.pop_back();
+    }
+
+    return result;
+}
+
+/**
+ * @brief Normalize and sanitize an archive relative entry path against Zip-Slip & FAT32 issues.
+ * @param rawPath Raw entry path from an archive (.zip/.rar/.7z)
+ * @param outPath Clean relative path with '/' separators
+ * @return true if path is safe and non-empty (not macOS metadata or traversal)
+ */
+inline bool sanitizeArchiveRelPath(const std::string& rawPath, std::string& outPath) {
+    outPath.clear();
+    if (rawPath.empty()) return false;
+
+    std::string normalized = rawPath;
+    for (char& c : normalized) {
+        if (c == '\\') c = '/';
+    }
+
+    // Strip leading slashes and Windows drive prefixes if any
+    size_t pos = 0;
+    while (pos < normalized.size() && normalized[pos] == '/') ++pos;
+    if (pos + 1 < normalized.size() && normalized[pos + 1] == ':') return false;
+
+    std::vector<std::string> segments;
+    while (pos < normalized.size()) {
+        size_t next = normalized.find('/', pos);
+        std::string seg = (next == std::string::npos) ? normalized.substr(pos) : normalized.substr(pos, next - pos);
+        pos = (next == std::string::npos) ? normalized.size() : next + 1;
+
+        if (seg.empty() || seg == ".") continue;
+        if (seg == "..") return false; // Zip-Slip rejection
+        if (seg == "__MACOSX" || seg == ".DS_Store") return false;
+        if (seg.size() >= 2 && seg[0] == '.' && seg[1] == '_') return false;
+
+        segments.push_back(std::move(seg));
+    }
+
+    if (segments.empty()) return false;
+
+    for (size_t i = 0; i < segments.size(); ++i) {
+        bool isLast = (i + 1 == segments.size());
+        std::string cleanSeg = sanitizeFat32Name(segments[i], 120, true, isLast);
+        if (cleanSeg.empty() || cleanSeg == "." || cleanSeg == "..") return false;
+        if (!outPath.empty()) outPath.push_back('/');
+        outPath += cleanSeg;
+    }
+
+    // Keep well inside libnx FsPath::MAX_LEN (769 bytes) leaving room for root prefix
+    if (outPath.empty() || outPath.size() > 600) return false;
+    return true;
+}
+
 } // namespace textClean

@@ -20,6 +20,9 @@ void init();
 /** @brief libcurl 全局清理 */
 void cleanup();
 
+/** @brief Signal all in-flight HTTP requests to abort immediately (non-blocking, safe before ThreadPool shutdown) */
+void cancelAll();
+
 /**
  * @brief 临时暂停 HTTP，并释放 curl 复用资源
  *

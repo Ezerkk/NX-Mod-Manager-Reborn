@@ -3,11 +3,11 @@
  */
 
 #include "ui/page/versionHistory.hpp"
-#include "api/url.hpp"
 #include "core/audio.hpp"
 #include "ui/dataSource/versionHistoryCardDS.hpp"
 #include "ui/view/versionHistoryCard.hpp"
 #include "utils/format.hpp"
+#include <borealis/core/application.hpp>
 #include <borealis/core/i18n.hpp>
 #include <utility>
 
@@ -133,7 +133,7 @@ void VersionHistory::showVersion(size_t index) {
 }
 
 const std::string& VersionHistory::releaseNotes(const api::app::VersionHistoryItem& version) const {
-    auto lang = api::url::getLang();
-    if (lang == "zh-CN" || lang == "zh-TW") return version.releaseNotesZh;
+    auto lang = brls::Application::getLocale();
+    if (lang == "zh-Hans" || lang == "zh-Hant") return version.releaseNotesZh;
     return version.releaseNotesEn;
 }

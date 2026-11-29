@@ -1,19 +1,20 @@
 /**
- * StoreGameList - 商店游戏列表页面实现
+ * StoreGameList - Online store game catalog page (IModStoreProvider-backed)
  */
 
 #include "ui/page/storeGameList.hpp"
 #include "common/config.hpp"
 #include "core/audio.hpp"
 #include "core/frameQueue.hpp"
+#include "store/storeProviderRegistry.hpp"
 #include "ui/dataSource/storeGameListDS.hpp"
 #include "ui/navigation/navigationGroups.hpp"
 #include "ui/page/storeModList.hpp"
 #include "ui/view/dialog/customDialog.hpp"
 #include "ui/view/dialog/keyboardInput.hpp"
-#include "ui/view/qrCodeView.hpp"
 #include "ui/view/storeGameCard.hpp"
 #include "utils/format.hpp"
+#include "utils/gameNacp.hpp"
 #include "utils/threadPool.hpp"
 #include <borealis/core/cache_helper.hpp>
 #include <borealis/core/i18n.hpp>
@@ -36,7 +37,8 @@ StoreGameList::~StoreGameList() {
 void StoreGameList::setHeader() {
     HeaderState headerState;
     headerState.setNavigation(createMainNavigationState(MainNavigationPage::StoreGameList));
-    headerState.setContentTitle(TID_PLACEHOLDER);
+    auto provider = StoreProviderRegistry::instance().activeProvider();
+    headerState.setContentTitle(provider ? provider->displayName() : TID_PLACEHOLDER);
     ShellState::setHeaderState(headerState);
 }
 
@@ -49,33 +51,44 @@ void StoreGameList::onContentAvailable() {
     setupFilterMenu();
     showSkeletons();
 
-    // B 键：有搜索词时重置搜索，否则返回主页
+    // B: Reset search or return home
     registerAction("", brls::BUTTON_B, [this](...) {
         return handleBackOrResetSearch();
     }, true);
 
-    // ZL：导航左边界
+    // ZL: Left nav boundary
     registerAction("", brls::BUTTON_LT, [this](...) {
         Audio::instance()->play(SoundEffect::FocusLimit);
         shakeHeaderNav(false);
         return true;
     }, true);
 
-    // ZR：返回主页（隐藏 hint）
+    // ZR: Return home
     registerAction("", brls::BUTTON_RT, [this](...) {
         Audio::instance()->play(SoundEffect::Enter);
         Page::popPage(PageAnimType::SlideFromRight);
         return true;
     }, true);
 
-    // + 键：上传模组
-    registerAction(brls::getStr("page/storeGameList/uploadMod"), brls::BUTTON_START, [](...) {
-        Audio::instance()->play(SoundEffect::Enter);
-        QrCodeView::show(config::websiteUrl, config::websiteUrl);
-        return true;
-    });
+    // Y: Switch store provider (Mods GameBanana <-> Cheats GitHub)
+    if (StoreProviderRegistry::instance().providerCount() > 1) {
+        auto provider = StoreProviderRegistry::instance().activeProvider();
+        registerAction(brls::getStr("page/storeGameList/sourceAction", provider->displayName()), brls::BUTTON_Y, [this](...) {
+            Audio::instance()->play(SoundEffect::Click);
+            switchSource();
+            return true;
+        });
+    }
 
     loadNextPage();
+}
+
+void StoreGameList::switchSource() {
+    auto next = StoreProviderRegistry::instance().cycleNextProvider();
+    updateActionHint(brls::BUTTON_Y, brls::getStr("page/storeGameList/sourceAction", next->displayName()));
+    brls::Application::getGlobalHintsUpdateEvent()->fire();
+    ShellState::setHeaderContentTitle(next->displayName());
+    reloadData();
 }
 
 void StoreGameList::setupGrid() {
@@ -90,27 +103,30 @@ void StoreGameList::setupGrid() {
         m_focusedIndex = static_cast<int>(index);
         if (m_manager.storeGameList().empty()) return;
         ShellState::setIndexText(std::to_string(index + 1) + " / " + std::to_string(m_manager.total()));
-        ShellState::setHeaderContentTitle(m_manager.storeGameList()[index].gameTid);
+        auto provider = StoreProviderRegistry::instance().activeProvider();
+        std::string prefix = provider ? (provider->displayName() + "  ·  ") : "";
+        ShellState::setHeaderContentTitle(prefix + m_manager.storeGameList()[index].gameTid);
     });
 }
 
 void StoreGameList::loadNextPage() {
     m_loading = true;
 
-    // 主线程快照所有参数
     int page = m_manager.currentPage() + 1;
     auto filterMode = m_manager.getFilterMode();
+    StoreGameFilter storeFilter = StoreGameFilter::All;
+    if (filterMode == GameFilterMode::Installed) storeFilter = StoreGameFilter::Installed;
+    else if (filterMode == GameFilterMode::NotInstalled) storeFilter = StoreGameFilter::NotInstalled;
+
     auto keyword = m_keyword;
-    auto tidsJson = m_manager.tidsJson();
+    auto installedTids = m_manager.installedTids();
+    auto provider = StoreProviderRegistry::instance().activeProvider();
     auto token = m_stopSource.get_token();
 
-    ThreadPool::instance().submit([this, page, filterMode, keyword, tidsJson](std::stop_token token) {
+    ThreadPool::instance().submit([this, page, storeFilter, keyword, installedTids = std::move(installedTids), provider](std::stop_token token) {
         if (token.stop_requested()) return;
 
-        api::game::GameListResult result;
-        if (filterMode == GameFilterMode::Installed) result = api::game::fetchInstalledGameList(page, 20, keyword, tidsJson, true, token);
-        else if (filterMode == GameFilterMode::NotInstalled) result = api::game::fetchInstalledGameList(page, 20, keyword, tidsJson, false, token);
-        else result = api::game::fetchGameList(page, 20, keyword, token);
+        auto result = provider->fetchGameList(page, 20, keyword, storeFilter, installedTids, token);
         if (token.stop_requested()) return;
 
         brls::sync([this, result = std::move(result), token]() mutable {
@@ -146,13 +162,38 @@ void StoreGameList::setupSearch() {
 
 void StoreGameList::setupFilterMenu() {
     m_filterMenu.setIcon(format::themedIconPath("img/menu/filter"));
-    m_filterMenu.setShowFakeHighlight([this]{ return !m_manager.storeGameList().empty(); });
+    m_filterMenu.setShowFakeHighlight([this] { return !m_manager.storeGameList().empty(); });
+
+    if (StoreProviderRegistry::instance().providerCount() > 1) {
+        m_sourceMenu.setIcon(format::themedIconPath("img/menu/onlineFetch"));
+        for (const auto& prov : StoreProviderRegistry::instance().providers()) {
+            auto provId = prov->id();
+            auto& item = m_sourceMenu.addRadio(prov->displayName(), "");
+            item.setIcon(format::themedIconPath(provId == StoreProviderId::GitHubCheats ? "img/menu/cheats" : "img/menu/onlineFetch"));
+            item.setSelected([provId] { return StoreProviderRegistry::instance().activeProvider()->id() == provId; });
+            item.onSelected([this, provId] {
+                if (StoreProviderRegistry::instance().activeProvider()->id() == provId) return;
+                StoreProviderRegistry::instance().setActiveProvider(provId);
+                auto active = StoreProviderRegistry::instance().activeProvider();
+                updateActionHint(brls::BUTTON_Y, brls::getStr("page/storeGameList/sourceAction", active->displayName()));
+                brls::Application::getGlobalHintsUpdateEvent()->fire();
+                ShellState::setHeaderContentTitle(active->displayName());
+                reloadData();
+            });
+            item.setBack();
+        }
+
+        auto& sourceEntry = m_filterMenu.addSubmenu(brls::getStr("page/storeGameList/sourceTitle"), brls::getStr("page/storeGameList/sourceDesc"));
+        sourceEntry.setIcon(format::themedIconPath("img/menu/onlineFetch"));
+        sourceEntry.setBadge([] { return StoreProviderRegistry::instance().activeProvider()->displayName(); });
+        sourceEntry.setPage(m_sourceMenu);
+    }
 
     auto addFilterItem = [this](const std::string& key, const std::string& descKey, const std::string& icon, GameFilterMode mode) {
         auto& item = m_filterMenu.addRadio(brls::getStr(key), brls::getStr(descKey));
         item.setIcon(format::themedIconPath(icon));
-        item.setSelected([this, mode]{ return m_manager.getFilterMode() == mode; });
-        item.onSelected([this, mode]{
+        item.setSelected([this, mode] { return m_manager.getFilterMode() == mode; });
+        item.onSelected([this, mode] {
             if (m_manager.getFilterMode() == mode) return;
             m_manager.setFilterMode(mode);
             reloadData();
@@ -171,11 +212,9 @@ void StoreGameList::setupFilterMenu() {
 }
 
 void StoreGameList::reloadData() {
-    // 取消旧任务，创建新取消源
     m_stopSource.request_stop();
     m_stopSource = std::stop_source{};
 
-    // 重置数据
     m_manager.reset();
     m_pendingDownloads.clear();
     m_focusedIndex = 0;
@@ -191,7 +230,8 @@ void StoreGameList::reloadData() {
 void StoreGameList::showSkeletons() {
     m_emptyHint->setVisibility(brls::Visibility::GONE);
     ShellState::setIndexText("0 / 0");
-    ShellState::setHeaderContentTitle(TID_PLACEHOLDER);
+    auto provider = StoreProviderRegistry::instance().activeProvider();
+    ShellState::setHeaderContentTitle(provider ? provider->displayName() : TID_PLACEHOLDER);
     setActionAvailable(brls::BUTTON_BACK, false);
     setActionAvailable(brls::BUTTON_X, false);
 
@@ -211,7 +251,6 @@ void StoreGameList::startIconLoader() {
 void StoreGameList::submitNextIcon() {
     auto& list = m_manager.storeGameList();
 
-    // 找离焦点最近的待显示游戏
     size_t gameIdx = list.size();
     int bestDist = INT_MAX;
     for (size_t index = 0; index < list.size(); index++) {
@@ -228,9 +267,10 @@ void StoreGameList::submitNextIcon() {
     }
 
     std::string tid = list[gameIdx].gameTid;
+    bool isInstalled = list[gameIdx].installed;
     list[gameIdx].isLoading = true;
     auto token = m_stopSource.get_token();
-    FrameQueue::enqueue(token, [this, tid = std::move(tid)] {
+    FrameQueue::enqueue(token, [this, tid = std::move(tid), isInstalled] {
         auto& textureCache = brls::TextureCache::instance();
         std::string key = "S" + tid;
         int iconId = textureCache.getCache(key);
@@ -242,12 +282,26 @@ void StoreGameList::submitNextIcon() {
         }
 
         auto token = m_stopSource.get_token();
-        ThreadPool::instance().submit([this, tid](std::stop_token token) {
+        ThreadPool::instance().submit([this, tid, isInstalled](std::stop_token token) {
             if (token.stop_requested()) return;
 
-            auto data = StoreGameIconCache::readIcon(tid);
             imageDecoder::DecodedImage image;
-            if (!data.empty()) image = imageDecoder::decodeWebp(data.data(), data.size());
+            // Installed games can use their official Switch NACP icon immediately with zero network
+            if (isInstalled) {
+                uint64_t appId = format::appIdFromHex(tid);
+                if (appId != 0) {
+                    auto meta = gameNacp::getGameNACP(appId);
+                    if (!meta.icon.empty()) {
+                        image = imageDecoder::decodeAuto(meta.icon.data(), meta.icon.size());
+                    }
+                }
+            }
+            if (token.stop_requested()) return;
+
+            if (image.pixels.empty()) {
+                auto data = StoreGameIconCache::readIcon(tid);
+                if (!data.empty()) image = imageDecoder::decodeAuto(data.data(), data.size());
+            }
             if (token.stop_requested()) return;
 
             if (image.width > 0 && image.height > 0 && !image.pixels.empty()) {
@@ -270,8 +324,10 @@ void StoreGameList::queueIconDownload(std::string tid) {
 }
 
 void StoreGameList::queueCardReload(std::string key) {
+    if (key.size() <= 1) return;
     std::string tid = key.substr(1);
     int gameIdx = m_manager.findByTid(tid);
+    if (gameIdx < 0) return;
     auto& game = m_manager.storeGameList()[gameIdx];
     game.iconKey.clear();
     game.isPending = true;
@@ -298,6 +354,10 @@ void StoreGameList::applyLocalIcon(const std::string& tid, const imageDecoder::D
 
 void StoreGameList::showCard(const std::string& tid, int iconId) {
     int gameIdx = m_manager.findByTid(tid);
+    if (gameIdx < 0) {
+        if (iconId > 0) brls::TextureCache::instance().removeCache(iconId);
+        return;
+    }
     auto& game = m_manager.storeGameList()[gameIdx];
     game.iconKey = iconId > 0 ? "S" + tid : "";
     game.isPending = false;
@@ -308,7 +368,7 @@ void StoreGameList::showCard(const std::string& tid, int iconId) {
 
 void StoreGameList::scheduleNetworkTasks() {
     auto& list = m_manager.storeGameList();
-    while (m_activeDownloads + (m_iconChecking ? 1 : 0) < 2) {
+    while (m_activeDownloads < 2) {
         std::string downloadTid;
         int bestDist = INT_MAX;
         for (size_t index = 0; index < list.size(); index++) {
@@ -320,50 +380,26 @@ void StoreGameList::scheduleNetworkTasks() {
             }
         }
 
-        if (!downloadTid.empty()) {
-            m_pendingDownloads.erase(downloadTid);
-            m_activeDownloads++;
-            submitIconDownload(std::move(downloadTid));
-            continue;
-        }
-
-        if (m_iconChecking) return;
-
-        std::string checkTid;
-        bestDist = INT_MAX;
-        for (size_t index = 0; index < list.size(); index++) {
-            auto& game = list[index];
-            if (game.isPending || game.iconKey.empty() || m_checkedIcons.count(game.gameTid) > 0) continue;
-            int dist = std::abs(static_cast<int>(index) - m_focusedIndex);
-            if (dist < bestDist) {
-                bestDist = dist;
-                checkTid = game.gameTid;
-            }
-        }
-        if (checkTid.empty()) return;
-
-        m_checkedIcons.insert(checkTid);
-        m_iconChecking = true;
-        auto metadata = m_iconFileCache.metadata(checkTid);
-        api::game::IconCacheValidator validator;
-        validator.hasLocalFile = true;
-        validator.etag = std::move(metadata.etag);
-        validator.lastModified = std::move(metadata.lastModified);
-        submitIconValidation(std::move(checkTid), std::move(validator));
+        if (downloadTid.empty()) return;
+        m_pendingDownloads.erase(downloadTid);
+        m_activeDownloads++;
+        submitIconDownload(std::move(downloadTid));
     }
 }
 
 void StoreGameList::submitIconDownload(std::string tid) {
     auto token = m_stopSource.get_token();
-    ThreadPool::instance().submit([this, tid = std::move(tid)](std::stop_token token) {
+    auto provider = StoreProviderRegistry::instance().activeProvider();
+    ThreadPool::instance().submit([this, tid = std::move(tid), provider](std::stop_token token) {
         if (token.stop_requested()) return;
 
-        auto result = api::game::fetchIcon(tid, {}, token);
-        bool success = result.success && result.hasData;
+        auto result = provider->fetchGameIcon(tid, {}, token);
+        bool success = result.success && result.hasData && !result.data.empty();
         imageDecoder::DecodedImage image;
         if (success) {
             StoreGameIconCache::writeIcon(tid, result.data);
-            image = imageDecoder::decodeWebp(result.data.data(), result.data.size());
+            image = imageDecoder::decodeAuto(result.data.data(), result.data.size());
+            success = image.width > 0 && image.height > 0 && !image.pixels.empty();
         }
         if (token.stop_requested()) return;
 
@@ -377,25 +413,8 @@ void StoreGameList::submitIconDownload(std::string tid) {
     }, token);
 }
 
-void StoreGameList::submitIconValidation(std::string tid, api::game::IconCacheValidator validator) {
-    auto token = m_stopSource.get_token();
-    ThreadPool::instance().submit([this, tid = std::move(tid), validator = std::move(validator)](std::stop_token token) {
-        if (token.stop_requested()) return;
-
-        auto result = api::game::fetchIcon(tid, validator, token);
-        bool hasUpdate = result.success && result.hasData;
-        if (hasUpdate) StoreGameIconCache::writeIcon(tid, result.data);
-        if (token.stop_requested()) return;
-
-        std::string etag = std::move(result.etag);
-        std::string lastModified = std::move(result.lastModified);
-        brls::sync([this, tid = std::move(tid), hasUpdate, etag = std::move(etag), lastModified = std::move(lastModified), token] {
-            if (token.stop_requested()) return;
-            if (hasUpdate) m_iconFileCache.updateMetadata(tid, etag, lastModified);
-            m_iconChecking = false;
-            scheduleNetworkTasks();
-        });
-    }, token);
+void StoreGameList::submitIconValidation(std::string, api::game::IconCacheValidator) {
+    m_iconChecking = false;
 }
 
 void StoreGameList::applyDownloadResult(const std::string& tid, bool success, const imageDecoder::DecodedImage& image) {
@@ -425,7 +444,8 @@ void StoreGameList::onPageLoaded(api::game::GameListResult result) {
         setActionAvailable(brls::BUTTON_BACK, true);
         setActionAvailable(brls::BUTTON_X, true);
         m_emptyHint->setVisibility(brls::Visibility::VISIBLE);
-        ShellState::setHeaderContentTitle(TID_PLACEHOLDER);
+        auto provider = StoreProviderRegistry::instance().activeProvider();
+        ShellState::setHeaderContentTitle(provider ? provider->displayName() : TID_PLACEHOLDER);
         brls::Application::giveFocus(m_emptyHint);
         return;
     }
@@ -448,6 +468,7 @@ void StoreGameList::onPageLoaded(api::game::GameListResult result) {
 }
 
 void StoreGameList::onGameCardClicked(size_t index) {
+    if (index >= m_manager.storeGameList().size()) return;
     auto& game = m_manager.storeGameList()[index];
     std::string version = m_manager.getLocalVersion(index);
 
