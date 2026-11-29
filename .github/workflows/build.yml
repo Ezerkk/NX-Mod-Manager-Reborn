@@ -28,28 +28,6 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Install build tools and Switch portlibs
-        run: |
-          set -euo pipefail
-          apt-get update
-          apt-get install -y --no-install-recommends cmake ninja-build
-          dkp-pacman -Syu --noconfirm
-          dkp-pacman -S --noconfirm --needed \
-            switch-dev \
-            switch-pkg-config \
-            deko3d \
-            uam \
-            switch-glfw \
-            switch-mesa \
-            switch-libdrm_nouveau \
-            switch-glad \
-            switch-glm \
-            switch-zlib \
-            switch-curl \
-            switch-mbedtls \
-            switch-libarchive \
-            switch-libwebp
-
       - name: Configure and build NRO
         run: |
           set -euo pipefail
