@@ -11,6 +11,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 class GameBananaProvider final : public IModStoreProvider {
 public:
@@ -75,4 +76,5 @@ private:
 
     mutable std::mutex m_cacheMutex;
     std::unordered_map<int, std::string> m_gameImageUrlCache;
+    std::unordered_set<int> m_detectedMixedPcGames;
 };

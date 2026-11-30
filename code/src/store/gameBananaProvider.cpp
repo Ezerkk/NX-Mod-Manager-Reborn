@@ -283,7 +283,9 @@ bool isSwitchAssetExtLow(const std::string& lowPath) {
         ".msbt", ".trpak", ".gfpak", ".cpk", ".bflyt", ".bflan", ".bflim",
         ".ptcl", ".bgenv", ".kcl", ".bdat", ".arc", ".awb", ".acb", ".bnsh",
         ".nus3audio", ".prc", ".lzs", ".usm", ".narc", ".sbfres", ".bgyml",
-        ".ainb", ".asb", ".rstbl", ".zstd", ".nutexb", ".numdlb", ".numshb"
+        ".ainb", ".asb", ".rstbl", ".zstd", ".nutexb", ".numdlb", ".numshb",
+        ".trmbf", ".trmdl", ".trmsh", ".trmtr", ".trmmt", ".trskl", ".trpfd",
+        ".trpfs", ".trpokecfg"
     };
     for (const char* e : kExts) {
         if (ext == e) return true;
@@ -298,6 +300,7 @@ bool isKnownBareRomfsSegment(const std::string& segLow) {
         "mals", "rsdb", "system", "layout", "effect", "stage", "objectdata",
         "stagedata", "localizeddata", "layoutdata", "sounddata", "systemdata",
         "bcsv", "message", "eventflow", "arc", "world", "pokemon",
+        "ik_pokemon", "ik_chara", "avalon", "codex_shop", "chara_data",
         "streamingassets", "chr", "menu", "stream", "cpk", "chara", "battle"
     };
     for (const char* d : kDirs) {
@@ -792,32 +795,58 @@ StoreCategoryListResult GameBananaProvider::fetchCategories(
     return result;
 }
 
-bool isDedicatedSwitchGameId(int gbId) {
-    static const std::unordered_set<int> kSwitchGames = {
-        7617, 6386, 20511, 7562, 12657, // Zelda (TOTK, BOTW Switch, Echoes, LA, SSHD)
-        6498, 6507, 6376, 18604, 8482, 8481, 7348, 18647, 6886, 16585, 20512, 20508, // Mario / Smash / MK8D
-        17220, 15053, 7676, 14783,      // Pokemon (S/V, PLA, SwSh, BDSP)
-        7923, 15056, 6383,              // ACNH, Splatoon 3, Splatoon 2
-        17832, 7492, 14275, 17936,      // Fire Emblem, Metroid
-        7242, 16871, 8221,              // Xenoblade 2, 3, DE
-        17497, 17354, 15908, 7659, 18712, 17404, // Sonic Frontiers (Switch), P5R (Switch), Kirby, LM3, Pikmin 4, Bayo 3
-        14036, 6611, 14794, 14768, 19905, 17088, 7905, 7629, 14332 // DBFZ (Switch), DBXV2 (Switch), Stardew (Switch), SMT V, MHGU, Yoshi, Astral Chain, MPS
+/**
+ * @brief Known PC-dominated multi-platform GameBanana pages where PC mods overwhelm
+ *        Switch mods and querying _sName=Switch narrows the catalog server-side first.
+ *        Switch-exclusive games (including newer titles like Pokemon Legends: Z-A) are
+ *        NOT penalized: unknown games default to normal browsing + batch archive verification,
+ *        and dynamically fall back to Switch subfeed only if a page proves PC-dominated.
+ */
+bool isKnownMixedPcGameId(int gbId) {
+    static const std::unordered_set<int> kMixedPcGames = {
+        21179, // Dragon Ball: Sparking! ZERO (UE5 PC + Switch)
+        8609,  // Hollow Knight (PC + Switch)
+        8898,  // Monster Hunter Rise (PC + Switch)
+        6475,  // Celeste
+        8408,  // Hades
+        6660,  // Stardew Valley (PC)
+        5459,  // Undertale
+        6755,  // Deltarune
+        6052,  // Sonic Mania
+        6217,  // Cuphead
+        16939, // Persona 5 Royal (PC)
+        19627, // Persona 3 Reload
+        15666, // Sonic Frontiers (PC)
+        6447,  // Dragon Ball FighterZ (PC)
+        6448,  // Dragon Ball Xenoverse 2 (PC)
+        7268,  // Risk of Rain 2
+        18368, // Palworld
     };
-    return kSwitchGames.count(gbId) > 0;
+    return kMixedPcGames.count(gbId) > 0;
 }
+
+struct BatchFilterStats {
+    int totalInput = 0;
+    int keptCount = 0;
+    int pcRejectedCount = 0;
+    int unknownKeptCount = 0;
+};
 
 /**
  * @brief Filter a page of mods using 2 fast batched GameBanana Core API calls:
- *        1) Mod -> Files().aFiles() (resolve up to 2 file IDs per mod)
+ *        1) Mod -> Files().aFiles() (resolve up to 3 file IDs per mod)
  *        2) File -> aFlattenedFileList() (verify real Switch archive structure)
  */
 void filterSwitchCompatibleBatch(
     std::vector<api::mod::ModList>& mods,
     const std::string& gameTid,
-    bool isDedicatedSwitchGame,
+    bool strictPcMixedGame,
+    BatchFilterStats* outStats,
     std::stop_token token) {
 
+    if (outStats) *outStats = {};
     if (mods.empty() || token.stop_requested()) return;
+    if (outStats) outStats->totalInput = static_cast<int>(mods.size());
 
     // 1. Batch query file IDs for all mods on this page
     std::string url1 = "https://api.gamebanana.com/Core/Item/Data?";
@@ -831,14 +860,16 @@ void filterSwitchCompatibleBatch(
     auto resp1 = gbGet(url1, token);
     if (token.stop_requested()) return;
     if (!api::utils::isOk(resp1) || resp1.body.empty()) {
-        // Fail-open on dedicated Switch games so transient blips don't blank the store
-        if (!isDedicatedSwitchGame) mods.clear();
+        // Fail-open on Switch games so transient Core API blips don't blank the store
+        if (strictPcMixedGame) mods.clear();
+        if (outStats) outStats->keptCount = static_cast<int>(mods.size());
         return;
     }
 
     yyjson_doc* doc1 = yyjson_read(reinterpret_cast<const char*>(resp1.body.data()), resp1.body.size(), 0);
     if (!doc1) {
-        if (!isDedicatedSwitchGame) mods.clear();
+        if (strictPcMixedGame) mods.clear();
+        if (outStats) outStats->keptCount = static_cast<int>(mods.size());
         return;
     }
 
@@ -847,7 +878,7 @@ void filterSwitchCompatibleBatch(
         std::string fileId;
     };
     std::vector<ModFileRef> fileRefs;
-    fileRefs.reserve(mods.size() * 2);
+    fileRefs.reserve(mods.size() * 3);
 
     yyjson_val* root1 = yyjson_doc_get_root(doc1);
     if (root1 && yyjson_is_arr(root1)) {
@@ -862,7 +893,7 @@ void filterSwitchCompatibleBatch(
             yyjson_val* fv;
             int addedForMod = 0;
             yyjson_obj_foreach(filesMap, fIdx, fMax, fk, fv) {
-                if (addedForMod >= 2) break; // Inspect up to 2 files per mod (catches dual PC+Switch uploads)
+                if (addedForMod >= 3) break; // Inspect up to 3 files per mod (catches multi-file & dual PC+Switch uploads)
                 std::string fid;
                 int64_t rowId = jsonInt64(fv, "_idRow", 0);
                 if (rowId > 0) fid = std::to_string(rowId);
@@ -877,12 +908,15 @@ void filterSwitchCompatibleBatch(
     yyjson_doc_free(doc1);
 
     if (fileRefs.empty()) {
-        if (!isDedicatedSwitchGame) mods.clear();
+        if (strictPcMixedGame) mods.clear();
+        if (outStats) outStats->keptCount = static_cast<int>(mods.size());
         return;
     }
 
     // 2. Batch query aFlattenedFileList() in chunks of up to 20 files
     std::vector<bool> modKeep(mods.size(), false);
+    std::vector<bool> modSawPc(mods.size(), false);
+    std::vector<bool> modUnknownKeep(mods.size(), false);
     constexpr size_t CHUNK_SIZE = 20;
 
     for (size_t offset = 0; offset < fileRefs.size(); offset += CHUNK_SIZE) {
@@ -900,7 +934,7 @@ void filterSwitchCompatibleBatch(
         auto resp2 = gbGet(url2, token);
         if (token.stop_requested()) return;
         if (!api::utils::isOk(resp2) || resp2.body.empty()) {
-            if (isDedicatedSwitchGame) {
+            if (!strictPcMixedGame) {
                 for (size_t j = 0; j < count; ++j) modKeep[fileRefs[offset + j].modIdx] = true;
             }
             continue;
@@ -908,7 +942,7 @@ void filterSwitchCompatibleBatch(
 
         yyjson_doc* doc2 = yyjson_read(reinterpret_cast<const char*>(resp2.body.data()), resp2.body.size(), 0);
         if (!doc2) {
-            if (isDedicatedSwitchGame) {
+            if (!strictPcMixedGame) {
                 for (size_t j = 0; j < count; ++j) modKeep[fileRefs[offset + j].modIdx] = true;
             }
             continue;
@@ -929,9 +963,11 @@ void filterSwitchCompatibleBatch(
                 if (probe.compatibility == api::mod::StoreFileCompat::Compatible ||
                     probe.compatibility == api::mod::StoreFileCompat::AutoAdapt) {
                     modKeep[modIdx] = true;
-                } else if (isDedicatedSwitchGame && probe.compatibility == api::mod::StoreFileCompat::Unknown) {
-                    // Keep unindexed large archives on dedicated Switch-only game pages
-                    modKeep[modIdx] = true;
+                } else if (probe.hasPcFiles) {
+                    modSawPc[modIdx] = true;
+                } else if (!strictPcMixedGame && probe.compatibility == api::mod::StoreFileCompat::Unknown) {
+                    // Keep unindexed large archives on Switch-first pages (unless another file proved PC-only)
+                    modUnknownKeep[modIdx] = true;
                 }
             }
         }
@@ -940,10 +976,24 @@ void filterSwitchCompatibleBatch(
 
     std::vector<api::mod::ModList> filtered;
     filtered.reserve(mods.size());
+    int pcRejected = 0;
+    int unkKept = 0;
     for (size_t i = 0; i < mods.size(); ++i) {
-        if (modKeep[i]) filtered.push_back(std::move(mods[i]));
+        if (modKeep[i]) {
+            filtered.push_back(std::move(mods[i]));
+        } else if (modUnknownKeep[i] && !modSawPc[i]) {
+            filtered.push_back(std::move(mods[i]));
+            unkKept++;
+        } else if (modSawPc[i]) {
+            pcRejected++;
+        }
     }
     mods = std::move(filtered);
+    if (outStats) {
+        outStats->keptCount = static_cast<int>(mods.size());
+        outStats->pcRejectedCount = pcRejected;
+        outStats->unknownKeptCount = unkKept;
+    }
 }
 
 api::mod::ModListResult GameBananaProvider::fetchModList(const StoreModQuery& query, std::stop_token token) {
@@ -961,8 +1011,12 @@ api::mod::ModListResult GameBananaProvider::fetchModList(const StoreModQuery& qu
 
     int perPage = std::clamp(query.limit, 1, 50);
     std::string sortParam = mapSortParam(query.sort);
-    bool dedicatedSwitch = isDedicatedSwitchGameId(gbId);
-    bool useSwitchSubfeed = query.switchOnly && !dedicatedSwitch &&
+    bool mixedPcGame = isKnownMixedPcGameId(gbId);
+    if (!mixedPcGame) {
+        std::lock_guard lock(m_cacheMutex);
+        mixedPcGame = m_detectedMixedPcGames.count(gbId) > 0;
+    }
+    bool useSwitchSubfeed = query.switchOnly && mixedPcGame &&
                             (toLowerCopy(query.keyword).find("switch") == std::string::npos);
 
     struct RawPage {
@@ -973,10 +1027,10 @@ api::mod::ModListResult GameBananaProvider::fetchModList(const StoreModQuery& qu
         std::vector<api::mod::ModList> list;
     };
 
-    auto fetchRawPage = [&](int pageNum) -> RawPage {
+    auto fetchRawPage = [&](int pageNum, bool forceSwitchSubfeed) -> RawPage {
         RawPage out;
         std::string url;
-        if (useSwitchSubfeed) {
+        if (forceSwitchSubfeed) {
             std::string kw = query.keyword.empty() ? "Switch" : (query.keyword + " Switch");
             url = std::string(GB_API_BASE) + "/Game/" + std::to_string(gbId) +
                   "/Subfeed?_nPage=" + std::to_string(pageNum) +
@@ -1070,7 +1124,7 @@ api::mod::ModListResult GameBananaProvider::fetchModList(const StoreModQuery& qu
         return out;
     };
 
-    auto raw = fetchRawPage(query.page);
+    auto raw = fetchRawPage(query.page, useSwitchSubfeed);
     if (token.stop_requested()) return result;
     if (!raw.ok) {
         result.error = std::move(raw.error);
@@ -1078,18 +1132,36 @@ api::mod::ModListResult GameBananaProvider::fetchModList(const StoreModQuery& qu
     }
 
     if (query.switchOnly) {
-        filterSwitchCompatibleBatch(raw.list, query.gameTid, dedicatedSwitch, token);
+        BatchFilterStats stats;
+        filterSwitchCompatibleBatch(raw.list, query.gameTid, mixedPcGame, &stats, token);
         if (token.stop_requested()) return result;
+
+        // Auto-detect unknown PC-dominated multi-platform games dynamically:
+        // if page 1 returned PC mods and zero Switch-compatible mods, switch to _sName=Switch subfeed!
+        if (!useSwitchSubfeed && query.page == 1 && raw.list.empty() && stats.pcRejectedCount > 0 &&
+            (toLowerCopy(query.keyword).find("switch") == std::string::npos)) {
+            {
+                std::lock_guard lock(m_cacheMutex);
+                m_detectedMixedPcGames.insert(gbId);
+            }
+            mixedPcGame = true;
+            useSwitchSubfeed = true;
+            auto retryRaw = fetchRawPage(1, true);
+            if (retryRaw.ok && !token.stop_requested()) {
+                filterSwitchCompatibleBatch(retryRaw.list, query.gameTid, true, &stats, token);
+                raw = std::move(retryRaw);
+            }
+        }
 
         // If page 1 came up empty after filtering while more backend pages exist, probe up to 2 extra pages
         int probePage = query.page;
         while (query.page == 1 && raw.list.empty() && !raw.isComplete && probePage < 3 && !token.stop_requested()) {
             probePage++;
-            auto nextRaw = fetchRawPage(probePage);
+            auto nextRaw = fetchRawPage(probePage, useSwitchSubfeed);
             if (!nextRaw.ok || token.stop_requested()) break;
             raw.isComplete = nextRaw.isComplete;
             raw.total = nextRaw.total;
-            filterSwitchCompatibleBatch(nextRaw.list, query.gameTid, dedicatedSwitch, token);
+            filterSwitchCompatibleBatch(nextRaw.list, query.gameTid, mixedPcGame, &stats, token);
             for (auto& m : nextRaw.list) raw.list.push_back(std::move(m));
         }
 

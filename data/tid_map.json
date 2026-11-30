@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 5,
   "updated": "2026-11-30",
   "source": "https://github.com/Ezerkk/NX-Mod-Manager-Reborn",
   "games": {
@@ -70,6 +70,10 @@
     "01006D0017F7A000": {
       "name": "Mario & Luigi: Brothership",
       "gamebananaId": 20508
+    },
+    "0100F43008C44000": {
+      "name": "Pokemon Legends: Z-A",
+      "gamebananaId": 23582
     },
     "0100A3D008C5C000": {
       "name": "Pokemon Scarlet",

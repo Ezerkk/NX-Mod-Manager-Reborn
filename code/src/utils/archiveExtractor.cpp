@@ -131,7 +131,9 @@ bool isSwitchAssetExtension(const std::string& fileName) {
         ".arc", ".awb", ".acb", ".uasset", ".uexp", ".bnsh", ".nus3audio",
         ".prc", ".lzs", ".usm", ".narc", ".sbfres", ".sbactorpack",
         ".sbeventpack", ".sbmapopen", ".bgyml", ".ainb", ".asb", ".rstbl",
-        ".zstd", ".bin", ".dat", ".bd", ".nutexb", ".numdlb", ".numshb"
+        ".zstd", ".bin", ".dat", ".bd", ".nutexb", ".numdlb", ".numshb",
+        ".trmbf", ".trmdl", ".trmsh", ".trmtr", ".trmmt", ".trskl", ".trpfd",
+        ".trpfs", ".trpokecfg"
     };
     return kExts.count(ext) > 0;
 }
@@ -150,8 +152,9 @@ bool isKnownSwitchRomfsDir(const std::string& dirName) {
         "systemdata", "effectdata", "shaderdata", "moviedata",
         // Animal Crossing: New Horizons
         "bcsv", "eventflow",
-        // Pokemon / Unity / RPGs
-        "arc", "world", "pokemon", "streamingassets", "data", "bin", "chr",
+        // Pokemon / Legends Z-A / Unity / RPGs
+        "arc", "world", "pokemon", "ik_pokemon", "ik_chara", "avalon",
+        "codex_shop", "chara_data", "streamingassets", "data", "bin", "chr",
         "menu", "stream", "cpk", "rom", "base", "battle", "field", "chara",
         "common", "script", "scripts", "config", "camera", "env", "light"
     };
@@ -195,6 +198,8 @@ int variantPriorityScore(const std::string& name) {
     penalize("backup", 250);
     penalize("legacy", 200);
     penalize("unused", 250);
+    penalize("no_processed", 300);
+    penalize("unprocessed", 300);
     penalize("beta", 120);
     penalize("test", 150);
     penalize("ex ", 40);
