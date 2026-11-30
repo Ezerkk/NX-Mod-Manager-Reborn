@@ -442,8 +442,8 @@ bool tryWrapBareUnrealPak(const std::string& extractDir, const std::string& uppe
                     continue;
                 }
                 if (endsWithIgnoreCase(entry.name, ".pak") && !isPcOnlyFile(full)) {
-                    // For mixed PC/Switch UE5 games (like Sparking! ZERO), require explicit Switch marker on bare .pak files
-                    if (upperTid == "010035F022078000" && toLowerCopy(entry.name).find("switch") == std::string::npos) {
+                    // For mixed PC/Switch UE5 games (like Sparking! ZERO), require explicit "-switch" marker on bare .pak files
+                    if (upperTid == "010035F022078000" && toLowerCopy(entry.name).find("-switch") == std::string::npos) {
                         continue;
                     }
                     std::string label = (cur == extractDir) ? "" : cur.substr(extractDir.size() + 1);

@@ -337,7 +337,10 @@
     "versionSpecificDesc": "只顯示適配遊戲 {} 版本的模組",
 
     "resetFilter": "重設篩選",
-    "resetFilterDesc": "恢復預設排序和篩選條件"
+    "resetFilterDesc": "恢復預設排序和篩選條件",
+    "switchOnly": "僅顯示 Switch 相容模組",
+    "switchOnlyDesc": "隱藏 PC 模組及不含 Switch 結構的壓縮包",
+    "switchOnlyTag": "僅限 Switch"
   },
   "storeModDetail": {
     "notInstalled": "本機：未安裝",

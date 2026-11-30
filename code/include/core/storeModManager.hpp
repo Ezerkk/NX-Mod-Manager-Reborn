@@ -59,6 +59,12 @@ public:
     /** @brief 获取当前分类显示名称 */
     const std::string& getCategoryLabel() const { return m_categoryLabel; }
 
+    /** @brief 是否只显示 Switch 兼容模组 */
+    bool getSwitchOnly() const { return m_switchOnly; }
+
+    /** @brief 设置是否只显示 Switch 兼容模组 */
+    void setSwitchOnly(bool enabled) { m_switchOnly = enabled; }
+
     /** @brief 设置分类筛选（ID + 显示名称） */
     void setCategory(const std::string& categoryId, const std::string& label) {
         m_modType = categoryId;
@@ -94,6 +100,8 @@ private:
     std::vector<api::mod::ModList> m_storeModList; // 商店模组列表
     int m_currentPage = 0;                         // 当前已加载页码
     int m_total = 0;                               // 服务器模组总数
+    bool m_hasExplicitMore = false;                // 后端是否返回明确的分页结束标志
+    bool m_hasMore = false;
 
     // 筛选条件
     std::string m_sort = "latest";
@@ -101,4 +109,5 @@ private:
     std::string m_version;
     std::string m_modType;
     std::string m_categoryLabel;
+    bool m_switchOnly = false;
 };

@@ -792,6 +792,160 @@ StoreCategoryListResult GameBananaProvider::fetchCategories(
     return result;
 }
 
+bool isDedicatedSwitchGameId(int gbId) {
+    static const std::unordered_set<int> kSwitchGames = {
+        7617, 6386, 20511, 7562, 12657, // Zelda (TOTK, BOTW Switch, Echoes, LA, SSHD)
+        6498, 6507, 6376, 18604, 8482, 8481, 7348, 18647, 6886, 16585, 20512, 20508, // Mario / Smash / MK8D
+        17220, 15053, 7676, 14783,      // Pokemon (S/V, PLA, SwSh, BDSP)
+        7923, 15056, 6383,              // ACNH, Splatoon 3, Splatoon 2
+        17832, 7492, 14275, 17936,      // Fire Emblem, Metroid
+        7242, 16871, 8221,              // Xenoblade 2, 3, DE
+        17497, 17354, 15908, 7659, 18712, 17404, // Sonic Frontiers (Switch), P5R (Switch), Kirby, LM3, Pikmin 4, Bayo 3
+        14036, 6611, 14794, 14768, 19905, 17088, 7905, 7629, 14332 // DBFZ (Switch), DBXV2 (Switch), Stardew (Switch), SMT V, MHGU, Yoshi, Astral Chain, MPS
+    };
+    return kSwitchGames.count(gbId) > 0;
+}
+
+/**
+ * @brief Filter a page of mods using 2 fast batched GameBanana Core API calls:
+ *        1) Mod -> Files().aFiles() (resolve up to 2 file IDs per mod)
+ *        2) File -> aFlattenedFileList() (verify real Switch archive structure)
+ */
+void filterSwitchCompatibleBatch(
+    std::vector<api::mod::ModList>& mods,
+    const std::string& gameTid,
+    bool isDedicatedSwitchGame,
+    std::stop_token token) {
+
+    if (mods.empty() || token.stop_requested()) return;
+
+    // 1. Batch query file IDs for all mods on this page
+    std::string url1 = "https://api.gamebanana.com/Core/Item/Data?";
+    for (size_t i = 0; i < mods.size(); ++i) {
+        if (i > 0) url1 += "&";
+        url1 += "itemtype%5B" + std::to_string(i) + "%5D=Mod&itemid%5B" +
+                std::to_string(i) + "%5D=" + std::to_string(mods[i].modId) +
+                "&fields%5B" + std::to_string(i) + "%5D=Files().aFiles()";
+    }
+
+    auto resp1 = gbGet(url1, token);
+    if (token.stop_requested()) return;
+    if (!api::utils::isOk(resp1) || resp1.body.empty()) {
+        // Fail-open on dedicated Switch games so transient blips don't blank the store
+        if (!isDedicatedSwitchGame) mods.clear();
+        return;
+    }
+
+    yyjson_doc* doc1 = yyjson_read(reinterpret_cast<const char*>(resp1.body.data()), resp1.body.size(), 0);
+    if (!doc1) {
+        if (!isDedicatedSwitchGame) mods.clear();
+        return;
+    }
+
+    struct ModFileRef {
+        size_t modIdx;
+        std::string fileId;
+    };
+    std::vector<ModFileRef> fileRefs;
+    fileRefs.reserve(mods.size() * 2);
+
+    yyjson_val* root1 = yyjson_doc_get_root(doc1);
+    if (root1 && yyjson_is_arr(root1)) {
+        size_t n = std::min(mods.size(), yyjson_arr_size(root1));
+        for (size_t i = 0; i < n; ++i) {
+            yyjson_val* modEntry = yyjson_arr_get(root1, i);
+            yyjson_val* filesMap = (modEntry && yyjson_is_arr(modEntry)) ? yyjson_arr_get(modEntry, 0) : nullptr;
+            if (!filesMap || !yyjson_is_obj(filesMap)) continue;
+
+            size_t fIdx, fMax;
+            yyjson_val* fk;
+            yyjson_val* fv;
+            int addedForMod = 0;
+            yyjson_obj_foreach(filesMap, fIdx, fMax, fk, fv) {
+                if (addedForMod >= 2) break; // Inspect up to 2 files per mod (catches dual PC+Switch uploads)
+                std::string fid;
+                int64_t rowId = jsonInt64(fv, "_idRow", 0);
+                if (rowId > 0) fid = std::to_string(rowId);
+                else if (fk && yyjson_is_str(fk)) fid = yyjson_get_str(fk);
+                if (!fid.empty()) {
+                    fileRefs.push_back({i, std::move(fid)});
+                    addedForMod++;
+                }
+            }
+        }
+    }
+    yyjson_doc_free(doc1);
+
+    if (fileRefs.empty()) {
+        if (!isDedicatedSwitchGame) mods.clear();
+        return;
+    }
+
+    // 2. Batch query aFlattenedFileList() in chunks of up to 20 files
+    std::vector<bool> modKeep(mods.size(), false);
+    constexpr size_t CHUNK_SIZE = 20;
+
+    for (size_t offset = 0; offset < fileRefs.size(); offset += CHUNK_SIZE) {
+        if (token.stop_requested()) return;
+        size_t count = std::min(CHUNK_SIZE, fileRefs.size() - offset);
+
+        std::string url2 = "https://api.gamebanana.com/Core/Item/Data?";
+        for (size_t j = 0; j < count; ++j) {
+            if (j > 0) url2 += "&";
+            url2 += "itemtype%5B" + std::to_string(j) + "%5D=File&itemid%5B" +
+                    std::to_string(j) + "%5D=" + fileRefs[offset + j].fileId +
+                    "&fields%5B" + std::to_string(j) + "%5D=aFlattenedFileList()";
+        }
+
+        auto resp2 = gbGet(url2, token);
+        if (token.stop_requested()) return;
+        if (!api::utils::isOk(resp2) || resp2.body.empty()) {
+            if (isDedicatedSwitchGame) {
+                for (size_t j = 0; j < count; ++j) modKeep[fileRefs[offset + j].modIdx] = true;
+            }
+            continue;
+        }
+
+        yyjson_doc* doc2 = yyjson_read(reinterpret_cast<const char*>(resp2.body.data()), resp2.body.size(), 0);
+        if (!doc2) {
+            if (isDedicatedSwitchGame) {
+                for (size_t j = 0; j < count; ++j) modKeep[fileRefs[offset + j].modIdx] = true;
+            }
+            continue;
+        }
+
+        yyjson_val* root2 = yyjson_doc_get_root(doc2);
+        if (root2 && yyjson_is_arr(root2)) {
+            size_t m = std::min(count, yyjson_arr_size(root2));
+            for (size_t j = 0; j < m; ++j) {
+                size_t modIdx = fileRefs[offset + j].modIdx;
+                if (modKeep[modIdx]) continue; // Already confirmed compatible via an earlier file
+
+                yyjson_val* entryVal = yyjson_arr_get(root2, j);
+                api::mod::StoreFileInfo probe;
+                probe.gameTidHint = gameTid;
+                if (entryVal) analyzeFlattenedFileList(entryVal, probe);
+
+                if (probe.compatibility == api::mod::StoreFileCompat::Compatible ||
+                    probe.compatibility == api::mod::StoreFileCompat::AutoAdapt) {
+                    modKeep[modIdx] = true;
+                } else if (isDedicatedSwitchGame && probe.compatibility == api::mod::StoreFileCompat::Unknown) {
+                    // Keep unindexed large archives on dedicated Switch-only game pages
+                    modKeep[modIdx] = true;
+                }
+            }
+        }
+        yyjson_doc_free(doc2);
+    }
+
+    std::vector<api::mod::ModList> filtered;
+    filtered.reserve(mods.size());
+    for (size_t i = 0; i < mods.size(); ++i) {
+        if (modKeep[i]) filtered.push_back(std::move(mods[i]));
+    }
+    mods = std::move(filtered);
+}
+
 api::mod::ModListResult GameBananaProvider::fetchModList(const StoreModQuery& query, std::stop_token token) {
     api::mod::ModListResult result;
     result.gameTid = query.gameTid;
@@ -807,90 +961,149 @@ api::mod::ModListResult GameBananaProvider::fetchModList(const StoreModQuery& qu
 
     int perPage = std::clamp(query.limit, 1, 50);
     std::string sortParam = mapSortParam(query.sort);
-    std::string url;
+    bool dedicatedSwitch = isDedicatedSwitchGameId(gbId);
+    bool useSwitchSubfeed = query.switchOnly && !dedicatedSwitch &&
+                            (toLowerCopy(query.keyword).find("switch") == std::string::npos);
 
-    if (!query.keyword.empty()) {
-        // Subfeed supports _sName search but rejects Generic_* _sSort values with HTTP 400
-        url = std::string(GB_API_BASE) + "/Game/" + std::to_string(gbId) +
-              "/Subfeed?_nPage=" + std::to_string(query.page) +
-              "&_nPerpage=" + std::to_string(perPage) +
-              "&_sName=" + http::escape(query.keyword) +
-              "&_csvModelInclusions=Mod";
-    } else if (!query.categoryId.empty()) {
-        url = std::string(GB_API_BASE) + "/Mod/Index?_nPerpage=" + std::to_string(perPage) +
-              "&_nPage=" + std::to_string(query.page) +
-              "&_aFilters%5BGeneric_Category%5D=" + http::escape(query.categoryId) +
-              "&_sSort=" + sortParam;
-    } else {
-        url = std::string(GB_API_BASE) + "/Mod/Index?_nPerpage=" + std::to_string(perPage) +
-              "&_nPage=" + std::to_string(query.page) +
-              "&_aFilters%5BGeneric_Game%5D=" + std::to_string(gbId) +
-              "&_sSort=" + sortParam;
-    }
+    struct RawPage {
+        bool ok = false;
+        bool isComplete = true;
+        int total = 0;
+        std::string error;
+        std::vector<api::mod::ModList> list;
+    };
 
-    auto resp = gbGet(url, token);
+    auto fetchRawPage = [&](int pageNum) -> RawPage {
+        RawPage out;
+        std::string url;
+        if (useSwitchSubfeed) {
+            std::string kw = query.keyword.empty() ? "Switch" : (query.keyword + " Switch");
+            url = std::string(GB_API_BASE) + "/Game/" + std::to_string(gbId) +
+                  "/Subfeed?_nPage=" + std::to_string(pageNum) +
+                  "&_nPerpage=" + std::to_string(perPage) +
+                  "&_sName=" + http::escape(kw) +
+                  "&_csvModelInclusions=Mod";
+        } else if (!query.keyword.empty()) {
+            // Subfeed supports _sName search but rejects Generic_* _sSort values with HTTP 400
+            url = std::string(GB_API_BASE) + "/Game/" + std::to_string(gbId) +
+                  "/Subfeed?_nPage=" + std::to_string(pageNum) +
+                  "&_nPerpage=" + std::to_string(perPage) +
+                  "&_sName=" + http::escape(query.keyword) +
+                  "&_csvModelInclusions=Mod";
+        } else if (!query.categoryId.empty()) {
+            url = std::string(GB_API_BASE) + "/Mod/Index?_nPerpage=" + std::to_string(perPage) +
+                  "&_nPage=" + std::to_string(pageNum) +
+                  "&_aFilters%5BGeneric_Category%5D=" + http::escape(query.categoryId) +
+                  "&_sSort=" + sortParam;
+        } else {
+            url = std::string(GB_API_BASE) + "/Mod/Index?_nPerpage=" + std::to_string(perPage) +
+                  "&_nPage=" + std::to_string(pageNum) +
+                  "&_aFilters%5BGeneric_Game%5D=" + std::to_string(gbId) +
+                  "&_sSort=" + sortParam;
+        }
+
+        auto resp = gbGet(url, token);
+        if (token.stop_requested()) return out;
+        if (!api::utils::isOk(resp)) {
+            out.error = api::utils::responseErrorMessage(resp);
+            return out;
+        }
+
+        yyjson_doc* doc = yyjson_read(reinterpret_cast<const char*>(resp.body.data()), resp.body.size(), 0);
+        if (!doc) {
+            out.error = api::utils::getParseErrorMessage();
+            return out;
+        }
+
+        yyjson_val* root = yyjson_doc_get_root(doc);
+        yyjson_val* meta = root ? yyjson_obj_get(root, "_aMetadata") : nullptr;
+        yyjson_val* records = root ? yyjson_obj_get(root, "_aRecords") : nullptr;
+
+        out.total = static_cast<int>(jsonInt64(meta, "_nRecordCount", 0));
+        yyjson_val* completeVal = meta ? yyjson_obj_get(meta, "_bIsComplete") : nullptr;
+        bool metaComplete = completeVal && yyjson_is_bool(completeVal) && yyjson_get_bool(completeVal);
+
+        int rawCount = 0;
+        if (records && yyjson_is_arr(records)) {
+            rawCount = static_cast<int>(yyjson_arr_size(records));
+            size_t idx, max;
+            yyjson_val* rec;
+            yyjson_arr_foreach(records, idx, max, rec) {
+                std::string modelName = jsonStr(rec, "_sModelName");
+                if (!modelName.empty() && modelName != "Mod") continue;
+
+                int modId = static_cast<int>(jsonInt64(rec, "_idRow", 0));
+                if (modId <= 0) continue;
+
+                api::mod::ModList mod;
+                mod.modId = modId;
+                mod.externalId = std::to_string(modId);
+                mod.providerKey = providerKey();
+                mod.modName = jsonStr(rec, "_sName");
+                mod.modVersion = jsonStr(rec, "_sVersion");
+
+                yyjson_val* rootCat = yyjson_obj_get(rec, "_aRootCategory");
+                std::string catName = jsonStr(rootCat, "_sName");
+                mod.categoryName = catName;
+                mod.modType = mapCategoryToModType(catName);
+                mod.gameVersion = catName.empty() ? "0" : catName;
+
+                yyjson_val* submitter = yyjson_obj_get(rec, "_aSubmitter");
+                mod.author = jsonStr(submitter, "_sName");
+                mod.authorLink = jsonStr(submitter, "_sProfileUrl");
+                if (mod.authorLink.empty()) mod.authorLink = jsonStr(rec, "_sProfileUrl");
+
+                mod.likeCount = static_cast<int>(jsonInt64(rec, "_nLikeCount", 0));
+                mod.downloadCount = static_cast<int>(jsonInt64(rec, "_nDownloadCount", jsonInt64(rec, "_nViewCount", 0)));
+
+                int64_t ts = jsonInt64(rec, "_tsDateModified", 0);
+                if (ts <= 0) ts = jsonInt64(rec, "_tsDateAdded", 0);
+                mod.uploadTime = unixToIsoUtc(ts);
+
+                out.list.push_back(std::move(mod));
+            }
+        }
+
+        out.isComplete = metaComplete || rawCount < perPage || (out.total > 0 && pageNum * perPage >= out.total);
+        yyjson_doc_free(doc);
+        out.ok = true;
+        return out;
+    };
+
+    auto raw = fetchRawPage(query.page);
     if (token.stop_requested()) return result;
-    if (!api::utils::isOk(resp)) {
-        result.error = api::utils::responseErrorMessage(resp);
+    if (!raw.ok) {
+        result.error = std::move(raw.error);
         return result;
     }
 
-    yyjson_doc* doc = yyjson_read(reinterpret_cast<const char*>(resp.body.data()), resp.body.size(), 0);
-    if (!doc) {
-        result.error = api::utils::getParseErrorMessage();
-        return result;
-    }
+    if (query.switchOnly) {
+        filterSwitchCompatibleBatch(raw.list, query.gameTid, dedicatedSwitch, token);
+        if (token.stop_requested()) return result;
 
-    yyjson_val* root = yyjson_doc_get_root(doc);
-    yyjson_val* meta = root ? yyjson_obj_get(root, "_aMetadata") : nullptr;
-    yyjson_val* records = root ? yyjson_obj_get(root, "_aRecords") : nullptr;
+        // If page 1 came up empty after filtering while more backend pages exist, probe up to 2 extra pages
+        int probePage = query.page;
+        while (query.page == 1 && raw.list.empty() && !raw.isComplete && probePage < 3 && !token.stop_requested()) {
+            probePage++;
+            auto nextRaw = fetchRawPage(probePage);
+            if (!nextRaw.ok || token.stop_requested()) break;
+            raw.isComplete = nextRaw.isComplete;
+            raw.total = nextRaw.total;
+            filterSwitchCompatibleBatch(nextRaw.list, query.gameTid, dedicatedSwitch, token);
+            for (auto& m : nextRaw.list) raw.list.push_back(std::move(m));
+        }
 
-    result.total = static_cast<int>(jsonInt64(meta, "_nRecordCount", 0));
-
-    if (records && yyjson_is_arr(records)) {
-        size_t idx, max;
-        yyjson_val* rec;
-        yyjson_arr_foreach(records, idx, max, rec) {
-            std::string modelName = jsonStr(rec, "_sModelName");
-            if (!modelName.empty() && modelName != "Mod") continue;
-
-            int modId = static_cast<int>(jsonInt64(rec, "_idRow", 0));
-            if (modId <= 0) continue;
-
-            api::mod::ModList mod;
-            mod.modId = modId;
-            mod.externalId = std::to_string(modId);
-            mod.providerKey = providerKey();
-            mod.modName = jsonStr(rec, "_sName");
-            mod.modVersion = jsonStr(rec, "_sVersion");
-
-            yyjson_val* rootCat = yyjson_obj_get(rec, "_aRootCategory");
-            std::string catName = jsonStr(rootCat, "_sName");
-            mod.categoryName = catName;
-            mod.modType = mapCategoryToModType(catName);
-            mod.gameVersion = catName.empty() ? "0" : catName;
-
-            yyjson_val* submitter = yyjson_obj_get(rec, "_aSubmitter");
-            mod.author = jsonStr(submitter, "_sName");
-            mod.authorLink = jsonStr(submitter, "_sProfileUrl");
-            if (mod.authorLink.empty()) mod.authorLink = jsonStr(rec, "_sProfileUrl");
-
-            mod.likeCount = static_cast<int>(jsonInt64(rec, "_nLikeCount", 0));
-            mod.downloadCount = static_cast<int>(jsonInt64(rec, "_nDownloadCount", jsonInt64(rec, "_nViewCount", 0)));
-
-            int64_t ts = jsonInt64(rec, "_tsDateModified", 0);
-            if (ts <= 0) ts = jsonInt64(rec, "_tsDateAdded", 0);
-            mod.uploadTime = unixToIsoUtc(ts);
-
-            result.list.push_back(std::move(mod));
+        result.hasExplicitMore = true;
+        result.hasMore = !raw.isComplete;
+        result.total = raw.isComplete ? static_cast<int>(raw.list.size()) : raw.total;
+    } else {
+        result.total = raw.total;
+        if (result.total == 0 && !raw.list.empty()) {
+            result.total = static_cast<int>(raw.list.size());
         }
     }
 
-    if (result.total == 0 && !result.list.empty()) {
-        result.total = static_cast<int>(result.list.size());
-    }
-
-    yyjson_doc_free(doc);
+    result.list = std::move(raw.list);
     result.success = true;
     return result;
 }

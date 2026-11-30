@@ -337,7 +337,10 @@
     "versionSpecificDesc": "Only show mods for game version {}",
 
     "resetFilter": "Reset Filter",
-    "resetFilterDesc": "Restore default sorting and filter settings"
+    "resetFilterDesc": "Restore default sorting and filter settings",
+    "switchOnly": "Switch Compatible Only",
+    "switchOnlyDesc": "Hide PC mods and archives without Switch structure",
+    "switchOnlyTag": "Switch Only"
   },
   "storeModDetail": {
     "notInstalled": "Local: Not Installed",

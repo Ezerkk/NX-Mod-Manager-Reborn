@@ -337,7 +337,10 @@
     "versionSpecificDesc": "只显示适配游戏 {} 版本的模组",
 
     "resetFilter": "重置筛选",
-    "resetFilterDesc": "恢复默认排序和筛选条件"
+    "resetFilterDesc": "恢复默认排序和筛选条件",
+    "switchOnly": "仅显示 Switch 兼容模组",
+    "switchOnlyDesc": "隐藏 PC 模组及不含 Switch 结构的压缩包",
+    "switchOnlyTag": "仅限 Switch"
   },
   "storeModDetail": {
     "notInstalled": "本地：未安装",

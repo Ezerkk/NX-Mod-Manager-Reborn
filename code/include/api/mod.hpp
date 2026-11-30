@@ -78,6 +78,8 @@ struct ModListResult : api::ApiResult {
     std::string gameTid;
     std::string gameName;
     int total = 0;
+    bool hasExplicitMore = false;
+    bool hasMore = false;
     std::vector<ModList> list;
 };
 

@@ -45,6 +45,7 @@ struct StoreModQuery {
     std::string sort = "latest"; // "latest", "download", "like"
     std::string keyword;
     std::string categoryId;
+    bool switchOnly = false;     // Filter out PC-only / non-Switch-compatible mods
 };
 
 /** @brief Parameters for querying a single mod/cheat detail */

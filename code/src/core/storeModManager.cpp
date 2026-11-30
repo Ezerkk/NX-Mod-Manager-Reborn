@@ -10,9 +10,18 @@ StoreModManager::StoreModManager(std::string gameTid)
 
 void StoreModManager::appendPage(api::mod::ModListResult result) {
     m_currentPage++;
-    m_total = result.total;
     for (auto& mod : result.list) {
         m_storeModList.push_back(std::move(mod));
+    }
+    if (result.hasExplicitMore) {
+        m_hasExplicitMore = true;
+        m_hasMore = result.hasMore;
+        m_total = m_hasMore
+            ? std::max(result.total, static_cast<int>(m_storeModList.size()) + 1)
+            : static_cast<int>(m_storeModList.size());
+    } else {
+        m_hasExplicitMore = false;
+        m_total = result.total;
     }
 }
 
@@ -20,6 +29,8 @@ void StoreModManager::reset() {
     m_storeModList.clear();
     m_currentPage = 0;
     m_total = 0;
+    m_hasExplicitMore = false;
+    m_hasMore = false;
 }
 
 std::vector<api::mod::ModList>& StoreModManager::storeModList() {
@@ -31,6 +42,7 @@ int StoreModManager::total() const {
 }
 
 bool StoreModManager::hasMore() const {
+    if (m_hasExplicitMore) return m_hasMore;
     return (int)m_storeModList.size() < m_total;
 }
 

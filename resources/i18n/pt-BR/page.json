@@ -331,7 +331,10 @@
     "versionUniversalDesc": "Mods compatíveis com todas as versões do jogo",
     "versionSpecificDesc": "Mostrar apenas mods para a versão {} do jogo",
     "resetFilter": "Redefinir Filtro",
-    "resetFilterDesc": "Restaurar ordenação e filtros padrão"
+    "resetFilterDesc": "Restaurar ordenação e filtros padrão",
+    "switchOnly": "Apenas compatíveis com Switch",
+    "switchOnlyDesc": "Oculta mods de PC e arquivos sem estrutura Switch",
+    "switchOnlyTag": "Somente Switch"
   },
   "storeModDetail": {
     "notInstalled": "Local: Não Instalado",

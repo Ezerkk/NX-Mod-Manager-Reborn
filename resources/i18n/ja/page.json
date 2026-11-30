@@ -337,7 +337,10 @@
     "versionSpecificDesc": "このゲームバージョンのMODのみを表示する {}",
 
     "resetFilter": "フィルターをリセット",
-    "resetFilterDesc": "並べ替えとフィルターの設定をデフォルトに戻す"
+    "resetFilterDesc": "並べ替えとフィルターの設定をデフォルトに戻す",
+    "switchOnly": "Switch対応MODのみ表示",
+    "switchOnlyDesc": "PC用MODやSwitch非対応構造のファイルを非表示にする",
+    "switchOnlyTag": "Switchのみ"
   },
   "storeModDetail": {
     "notInstalled": "ローカル: インストールされていません",
