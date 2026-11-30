@@ -13,6 +13,7 @@
 #include "ui/view/dialog/customDialog.hpp"
 #include "ui/view/dialog/keyboardInput.hpp"
 #include "ui/view/storeGameCard.hpp"
+#include "utils/appLog.hpp"
 #include "utils/format.hpp"
 #include "utils/gameNacp.hpp"
 #include "utils/threadPool.hpp"
@@ -85,6 +86,7 @@ void StoreGameList::onContentAvailable() {
 
 void StoreGameList::switchSource() {
     auto next = StoreProviderRegistry::instance().cycleNextProvider();
+    appLog::info("Store", "Switched source to " + next->providerKey());
     updateActionHint(brls::BUTTON_Y, brls::getStr("page/storeGameList/sourceAction", next->displayName()));
     brls::Application::getGlobalHintsUpdateEvent()->fire();
     ShellState::setHeaderContentTitle(next->displayName());
@@ -206,6 +208,16 @@ void StoreGameList::setupFilterMenu() {
     addFilterItem("page/storeGameList/filterAll", "page/storeGameList/filterAllDesc", "img/menu/all", GameFilterMode::All);
     addFilterItem("page/storeGameList/filterInstalled", "page/storeGameList/filterInstalledDesc", "img/menu/installed", GameFilterMode::Installed);
     addFilterItem("page/storeGameList/filterNotInstalled", "page/storeGameList/filterNotInstalledDesc", "img/menu/notInstalled", GameFilterMode::NotInstalled);
+
+    auto& refreshItem = m_filterMenu.addAction(
+        brls::getStr("page/storeGameList/refreshSources"),
+        brls::getStr("page/storeGameList/refreshSourcesDesc"));
+    refreshItem.setIcon(format::themedIconPath("img/menu/onlineFetch"));
+    refreshItem.setBadge("\uE14A");
+    refreshItem.onSelected([this] {
+        StoreProviderRegistry::instance().refreshAllProviders();
+        reloadData();
+    });
 
     registerAction(brls::getStr("page/storeGameList/filterAction"), brls::BUTTON_X, [this](...) {
         Audio::instance()->play(SoundEffect::Enter);

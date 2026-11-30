@@ -11,6 +11,7 @@
 
 #include "store/modStoreProvider.hpp"
 
+#include <chrono>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -73,10 +74,13 @@ public:
         const std::string& modsJson,
         std::stop_token token) override;
 
+    void refreshCatalog() override;
+
 private:
     struct CachedJsonEntry {
         std::string key;
         std::string body;
+        std::chrono::steady_clock::time_point fetchedAt{};
     };
 
     std::string getRepo() const;

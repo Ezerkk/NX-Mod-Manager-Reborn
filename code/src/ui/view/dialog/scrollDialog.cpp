@@ -7,6 +7,7 @@
 
 #include "ui/view/dialog/scrollDialog.hpp"
 #include "core/audio.hpp"
+#include <memory>
 
 namespace {
 
@@ -82,11 +83,16 @@ private:
 
 // ── 按钮配置 ──────────────────────────────────────────
 
-void setupClickAction(DialogButton* btn, std::function<void()> cb) {
+void setupClickAction(DialogButton* btn, std::function<void()> cb, std::shared_ptr<bool> actionPending) {
     if (!btn) return;
-    btn->registerClickAction([cb = std::move(cb)](brls::View*) {
+    btn->registerClickAction([cb = std::move(cb), actionPending = std::move(actionPending)](brls::View*) {
+        if (*actionPending) return true;
+        *actionPending = true;
         Audio::instance()->play(SoundEffect::Enter);
-        cb();
+        brls::sync([cb, actionPending]() {
+            *actionPending = false;
+            if (cb) cb();
+        });
         return true;
     });
 }
@@ -166,8 +172,9 @@ void setupAndOpen(DialogViews views, const std::string& btn1Label, std::function
     if (views.btn1) views.btn1->setText(btn1Label);
     if (views.btn2) views.btn2->setText(btn2Label);
 
-    setupClickAction(views.btn1, std::move(btn1Cb));
-    setupClickAction(views.btn2, std::move(btn2Cb));
+    auto actionPending = std::make_shared<bool>(false);
+    setupClickAction(views.btn1, std::move(btn1Cb), actionPending);
+    setupClickAction(views.btn2, std::move(btn2Cb), actionPending);
     setupScrollActions(views.btn1, views.content);
     setupScrollActions(views.btn2, views.content);
     setupNavigation(views.btn1, views.btn2, views.content);

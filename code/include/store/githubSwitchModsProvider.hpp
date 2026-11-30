@@ -16,6 +16,7 @@
 
 #include "store/modStoreProvider.hpp"
 
+#include <chrono>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -80,6 +81,8 @@ public:
         const std::string& modsJson,
         std::stop_token token) override;
 
+    void refreshCatalog() override;
+
 private:
     struct RepoModEntry {
         int modId = 0;
@@ -121,6 +124,8 @@ private:
 
     bool ensureIndexLoaded(const std::vector<uint64_t>& installedTids, std::stop_token token, std::string& outError);
     void loadCucholixTidMapLocked();
+    void syncRemoteCucholixTidMap(std::stop_token token, bool forceRefresh);
+    bool parseCucholixTidJsonLocked(const char* data, size_t size);
     bool parseTreeLocked(
         const char* jsonData,
         size_t jsonSize,
@@ -138,7 +143,11 @@ private:
 
     mutable std::mutex m_mutex;
     bool m_indexLoaded = false;
+    bool m_forceIndexRefresh = false;
+    std::chrono::steady_clock::time_point m_lastIndexCheck{};
     bool m_cucholixMapLoaded = false;
+    bool m_cucholixRemoteChecked = false;
+    std::chrono::steady_clock::time_point m_lastCucholixRemoteCheck{};
     std::unordered_map<std::string, std::string> m_cucholixTidMap; // "A/Astral Chain" -> "01007300020FA000"
     std::vector<RepoGameEntry> m_games;
     std::unordered_map<std::string, std::vector<RepoModEntry>> m_modsByTid;

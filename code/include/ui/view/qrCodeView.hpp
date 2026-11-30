@@ -47,4 +47,5 @@ private:
     BRLS_BIND(brls::Box, m_card, "qrCodeView/card");
     BRLS_BIND(QrCode, m_qrcode, "qrCodeView/qrcode");
     BRLS_BIND(brls::Label, m_hint, "qrCodeView/hint");
+    bool m_closing = false;
 };

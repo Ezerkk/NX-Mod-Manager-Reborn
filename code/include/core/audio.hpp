@@ -33,6 +33,14 @@ public:
     ~Audio();
 
     /**
+     * @brief 安全关闭音效系统（幂等，可在 ExitEvent 与析构函数中安全调用）
+     *
+     * 先停止全部音效并等待音频帧完成，再调用 plsrPlayerExit() 关闭 audren 会话，
+     * 最后才释放声道 mempool 内存，避免 switch-libpulsar 在 DMA 仍附着时 free 导致退出崩溃。
+     */
+    void shutdown();
+
+    /**
      * @brief 播放音效
      * @param effect 音效类型
      */

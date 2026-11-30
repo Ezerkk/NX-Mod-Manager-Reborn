@@ -10,9 +10,11 @@ QrCodeView::QrCodeView(const std::string& text, const std::string& hintText) {
     m_qrcode->setText(text);
     if (!hintText.empty()) m_hint->setText(hintText);
 
-    auto dismiss = [](brls::View*) {
+    auto dismiss = [this](brls::View*) {
+        if (m_closing) return true;
+        m_closing = true;
         Audio::instance()->play(SoundEffect::Enter);
-        QrCodeView::close();
+        brls::sync([] { QrCodeView::close(); });
         return true;
     };
     registerAction("", brls::BUTTON_B, dismiss, true);

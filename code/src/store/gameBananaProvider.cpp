@@ -8,6 +8,7 @@
 #include "store/gameBananaProvider.hpp"
 #include "api/utils.hpp"
 #include "store/tidMap.hpp"
+#include "utils/appLog.hpp"
 #include "utils/format.hpp"
 #include "utils/gameNacp.hpp"
 #include "utils/http.hpp"
@@ -1367,6 +1368,7 @@ api::ApiResult GameBananaProvider::downloadModFile(
     } else if (resp.networkCode != 0) {
         detail += " (net " + std::to_string(resp.networkCode) + ")";
     }
+    appLog::warn("GameBanana", "Download failed for " + file.fileName + ": " + detail);
     return {false, std::move(detail)};
 }
 
@@ -1379,4 +1381,12 @@ api::mod::ModUpdateCheckResult GameBananaProvider::checkModUpdates(
     api::mod::ModUpdateCheckResult result;
     result.success = true;
     return result;
+}
+
+void GameBananaProvider::refreshCatalog() {
+    TidMapCache::instance().invalidateRemote();
+    std::lock_guard lock(m_cacheMutex);
+    m_gameImageUrlCache.clear();
+    m_detectedMixedPcGames.clear();
+    appLog::info("GameBanana", "Cleared cached image URLs and mixed-PC flags for refresh");
 }

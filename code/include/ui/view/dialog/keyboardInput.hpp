@@ -36,4 +36,5 @@ private:
     BRLS_BIND(brls::Label, m_counter, "keyboardInput/counter");
 
     Keyboard* m_keyboard = nullptr;
+    bool m_closing = false;
 };

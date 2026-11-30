@@ -146,4 +146,7 @@ public:
         const std::string& gameTid,
         const std::string& modsJson,
         std::stop_token token) = 0;
+
+    /** @brief Invalidate in-memory catalog caches so the next request fetches fresh remote updates */
+    virtual void refreshCatalog() {}
 };

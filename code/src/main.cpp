@@ -29,6 +29,7 @@
 #include "ui/view/sectionTitle.hpp"
 #include "ui/view/skeletonView.hpp"
 #include "ui/view/shell/capsuleHints.hpp"
+#include "utils/appLog.hpp"
 #include "utils/gameNacp.hpp"
 #include "utils/http.hpp"
 #include "utils/pinYinCvt.hpp"
@@ -43,12 +44,19 @@ int main(int argc, char* argv[]) {
     config::setNroPath(argv[0]);
 
     Settings::load();
+    appLog::init();
 
     // 应用用户选择的语言（必须在框架加载翻译前设置）
     std::string language = Settings::getString("UI", "language", "auto");
     if (language != "auto") brls::Platform::APP_LOCALE_DEFAULT = language;
 
-    if (!brls::Application::init()) return EXIT_FAILURE;
+    if (!brls::Application::init()) {
+        appLog::error("Boot", "brls::Application::init() failed");
+        appLog::shutdown();
+        return EXIT_FAILURE;
+    }
+    appLog::attachBorealisLogger();
+    appLog::info("Boot", "Borealis initialized (lang=" + language + ")");
 
     // 初始化 HTTP 模块
     http::init();
@@ -109,30 +117,45 @@ int main(int argc, char* argv[]) {
 
     // 长时间任务期间禁止息屏，应用退出时恢复系统默认行为
     // ExitEvent fires inside Application::exit() BEFORE Application::clear() destroys UI pages
-    // and BEFORE SwitchPlatform/deko3d is destroyed — stop all workers & HTTP transfers here first!
+    // and BEFORE SwitchPlatform/deko3d is destroyed — stop audio, HTTP transfers, FrameQueue & workers first!
     brls::Application::getPlatform()->disableScreenDimming(true);
-    brls::Application::getExitEvent()->subscribe([] {
+    brls::Application::getExitEvent()->subscribe([&audio] {
+        appLog::info("Shutdown", "ExitEvent start");
         config::setAppExiting(true);
         brls::Application::getPlatform()->disableScreenDimming(false);
+        appLog::info("Shutdown", "Stopping Audio (audren)");
+        audio.shutdown();
+        appLog::info("Shutdown", "Cancelling HTTP transfers");
         http::cancelAll();
+        appLog::info("Shutdown", "Stopping FrameQueue");
         FrameQueue::shutdown();
+        appLog::info("Shutdown", "Stopping ThreadPool");
         ThreadPool::instance().shutdown();
+        appLog::info("Shutdown", "ExitEvent complete -> entering Application::clear()");
     });
 
     // 推送全局 Shell Activity，普通页面由其内部 PageHost 管理
+    appLog::info("Boot", "Pushing ShellActivity(Home)");
     brls::Application::pushActivity(new ShellActivity(new Home()), brls::TransitionAnimation::NONE);
 
     while (brls::Application::mainLoop()) {
     }
 
+    appLog::info("Shutdown", "mainLoop() exited");
+    appLog::detachBorealisLogger();
+
     // Idempotent post-loop teardown (all UI pages and worker threads are already cleanly stopped)
+    audio.shutdown();
     http::cancelAll();
     ThreadPool::instance().shutdown();
     FrameQueue::shutdown();
     deviceControl::CpuBoost::disable();
     deviceControl::HomeButton::enable();
+    appLog::info("Shutdown", "Cleaning up gameNacp (libnxtc/ns)");
     gameNacp::cleanup();
+    appLog::info("Shutdown", "Cleaning up HTTP (libcurl)");
     http::cleanup();
+    appLog::shutdown();
 
     return EXIT_SUCCESS;
 }

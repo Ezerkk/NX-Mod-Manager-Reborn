@@ -11,6 +11,7 @@
 #pragma once
 
 #include <borealis.hpp>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
@@ -76,11 +77,18 @@ private:
     // 替换式机制：追踪当前显示的对话框实例
     static CustomDialog* s_current;
 
+    // 延迟分发保护：避免在 Application::handleAction() 内同步 delete 自身引发 UAF
+    uint64_t m_actionEpoch = 0;
+    bool m_actionDispatched = false;
+
     /** @brief 根据 buttons 列表刷新按钮显示 */
     void rebuildButtons();
 
     /** @brief 注册 B 键 action 到 appletFrame */
     void registerBAction();
+
+    /** @brief 将按钮或 B 键回调延迟到下一帧主线程同步队列执行，防止 handleAction 悬空指针崩溃 */
+    void dispatchActionDeferred(std::function<void()> cb, uint64_t epoch);
 
 public:
     /**
@@ -94,6 +102,8 @@ public:
      * @param contentView 内容视图
      */
     CustomDialog(brls::Box* contentView);
+
+    ~CustomDialog() override;
 
     /**
      * @brief 添加按钮（最多 3 个，仅 open() 前调用）

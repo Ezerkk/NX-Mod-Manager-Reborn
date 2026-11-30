@@ -69,6 +69,8 @@ public:
         const std::string& modsJson,
         std::stop_token token) override;
 
+    void refreshCatalog() override;
+
 private:
     int resolveGameBananaId(const std::string& gameTid, const std::string& gameNameHint, std::stop_token token);
     int searchGameBananaIdByName(const std::string& englishName, std::stop_token token);

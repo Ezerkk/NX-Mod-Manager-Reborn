@@ -83,8 +83,26 @@ CustomDialog::CustomDialog(std::string text) {
     this->registerBAction();
 }
 
+CustomDialog::~CustomDialog() {
+    if (s_current == this) {
+        s_current = nullptr;
+    }
+}
+
+void CustomDialog::dispatchActionDeferred(std::function<void()> cb, uint64_t epoch) {
+    if (s_current != this || m_actionDispatched || m_actionEpoch != epoch) return;
+    m_actionDispatched = true;
+    Audio::instance()->play(SoundEffect::Enter);
+    brls::sync([cb = std::move(cb), epoch]() {
+        if (s_current && s_current->m_actionEpoch == epoch) {
+            s_current->m_actionDispatched = false;
+        }
+        if (cb) cb();
+    });
+}
+
 // ── addButton ──
-// 和框架一样，最多 3 个，仅 open 前调用
+// 和框架一样，最多 3 个，仅 open() 前调用
 
 void CustomDialog::addButton(std::string label, std::function<void()> cb) {
     if (this->buttons.size() >= 3)
@@ -96,6 +114,8 @@ void CustomDialog::addButton(std::string label, std::function<void()> cb) {
 
 void CustomDialog::hideButtons() {
     if (!s_current) return;
+    s_current->m_actionEpoch++;
+    s_current->m_actionDispatched = false;
     s_current->buttons.clear();
     s_current->button1->getParent()->setVisibility(brls::Visibility::GONE);
     s_current->setFocusable(true);
@@ -107,10 +127,12 @@ void CustomDialog::hideButtons() {
 // ── rebuildButtons ──
 // 和框架 rebuildButtons 结构一样，区别：
 //   1. 先重置所有按钮为隐藏（支持替换式刷新）
-//   2. 点击回调直接执行 cb()，不调用 dismiss
+//   2. 点击回调通过 brls::sync 延迟执行，避免在 handleAction() 内部同步 delete 自身触发 UAF
 
 void CustomDialog::rebuildButtons() {
     using brls::Visibility;
+
+    uint64_t epoch = m_actionEpoch;
 
     // 先重置（框架不需要这步，因为按钮只增不减；我们支持替换，需要重置）
     button1->getParent()->setVisibility(Visibility::GONE);
@@ -127,11 +149,9 @@ void CustomDialog::rebuildButtons() {
 
         button1->setVisibility(Visibility::VISIBLE);
         button1->setText(buttons[0].label);
-        // 【改动点】直接执行回调，不 dismiss
         auto cb0 = buttons[0].cb;
-        button1->registerAction("", brls::BUTTON_A, [cb0](brls::View*) {
-            Audio::instance()->play(SoundEffect::Enter);
-            cb0();
+        button1->registerAction("", brls::BUTTON_A, [this, cb0, epoch](brls::View*) {
+            dispatchActionDeferred(cb0, epoch);
             return true;
         }, true, false, brls::SOUND_CLICK);
     }
@@ -142,9 +162,8 @@ void CustomDialog::rebuildButtons() {
         button2->setVisibility(Visibility::VISIBLE);
         button2->setText(buttons[1].label);
         auto cb1 = buttons[1].cb;
-        button2->registerAction("", brls::BUTTON_A, [cb1](brls::View*) {
-            Audio::instance()->play(SoundEffect::Enter);
-            cb1();
+        button2->registerAction("", brls::BUTTON_A, [this, cb1, epoch](brls::View*) {
+            dispatchActionDeferred(cb1, epoch);
             return true;
         }, true, false, brls::SOUND_CLICK);
     }
@@ -155,9 +174,8 @@ void CustomDialog::rebuildButtons() {
         button3->setVisibility(Visibility::VISIBLE);
         button3->setText(buttons[2].label);
         auto cb2 = buttons[2].cb;
-        button3->registerAction("", brls::BUTTON_A, [cb2](brls::View*) {
-            Audio::instance()->play(SoundEffect::Enter);
-            cb2();
+        button3->registerAction("", brls::BUTTON_A, [this, cb2, epoch](brls::View*) {
+            dispatchActionDeferred(cb2, epoch);
             return true;
         }, true, false, brls::SOUND_CLICK);
     }
@@ -173,15 +191,15 @@ void CustomDialog::onB(std::function<void()> action) {
 
 // ── registerBAction ──
 // 注册 B 键到 appletFrame
-// 【改动点】框架只能 dismiss 或禁用；这里支持自定义回调
+// 【改动点】框架只能 dismiss 或禁用；这里支持自定义回调，且延迟到 brls::sync 避免 UAF
 
 void CustomDialog::registerBAction() {
     // 如果用户没设置 onB，默认关闭对话框
     auto action = this->bAction ? this->bAction : [] { CustomDialog::close(); };
+    uint64_t epoch = m_actionEpoch;
 
-    appletFrame->registerAction("", brls::BUTTON_B, [action](brls::View*) {
-        Audio::instance()->play(SoundEffect::Enter);
-        action();
+    appletFrame->registerAction("", brls::BUTTON_B, [this, action, epoch](brls::View*) {
+        dispatchActionDeferred(action, epoch);
         return true;
     }, true);
 }
@@ -207,6 +225,10 @@ void CustomDialog::open() {
         s_current->container->clearViews();
         if (content)
             s_current->container->addView(content);
+
+        // 递增动作代次，防止旧对话框延迟回调干扰新对话框
+        s_current->m_actionEpoch++;
+        s_current->m_actionDispatched = false;
 
         // 转移按钮配置并刷新
         s_current->buttons = std::move(this->buttons);

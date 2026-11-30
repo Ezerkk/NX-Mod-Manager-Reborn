@@ -29,7 +29,14 @@ namespace config {
     constexpr const char* storeGameIconDir    = "/config/NX-Mod-Manager/modShop/gameIcons";
     constexpr const char* storeGameIconCachePath = "/config/NX-Mod-Manager/modShop/gameIconCache.json";
     constexpr const char* tidMapCachePath     = "/config/NX-Mod-Manager/modShop/tid_map.json";
+    constexpr const char* tidMapEtagPath      = "/config/NX-Mod-Manager/modShop/tid_map.etag";
+    constexpr const char* cucholixTidsCachePath = "/config/NX-Mod-Manager/modShop/cucholix_tids.json";
+    constexpr const char* cucholixTidsEtagPath  = "/config/NX-Mod-Manager/modShop/cucholix_tids.etag";
     constexpr const char* appUpdateDir        = "/config/NX-Mod-Manager/appUpdate/";
+    constexpr const char* logsDir             = "/config/NX-Mod-Manager/logs/";
+    constexpr const char* sessionLogPath      = "/config/NX-Mod-Manager/logs/session.log";
+    constexpr const char* previousSessionLogPath = "/config/NX-Mod-Manager/logs/previous_session.log";
+    constexpr const char* logExportDir        = "/NX-Mod-Manager-Logs/";
 
     // ── 内置资源路径 ──
 
@@ -45,6 +52,7 @@ namespace config {
     constexpr const char* simpleModDownloaderUrl = "https://github.com/PoloNX/SimpleModDownloader";
     constexpr const char* simpleModManagerUrl    = "https://github.com/nadrino/SimpleModManager";
     constexpr const char* tidMapUrl              = "https://raw.githubusercontent.com/Ezerkk/NX-Mod-Manager-Reborn/main/data/tid_map.json";
+    constexpr const char* cucholixTidsUrl        = "https://raw.githubusercontent.com/Ezerkk/NX-Mod-Manager-Reborn/main/data/cucholix_tids.json";
     constexpr const char* githubReleasesApiUrl   = "https://api.github.com/repos/Ezerkk/NX-Mod-Manager-Reborn/releases";
     constexpr const char* cheatsDbRepo           = "HamletDuFromage/switch-cheats-db";
     constexpr const char* cheatsDbBranch         = "master";

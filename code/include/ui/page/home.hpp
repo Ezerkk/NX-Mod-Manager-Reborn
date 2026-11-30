@@ -27,6 +27,9 @@ public:
     /** @brief 创建主页面并加载 XML 布局 */
     Home();
 
+    /** @brief 析构时取消全部后台任务并解绑窗口尺寸事件 */
+    ~Home() override;
+
     BRLS_BIND(RecyclingGrid, m_grid, "home/grid");
     BRLS_BIND(brls::Box, m_noModHint, "home/noModHintBox");
 
@@ -38,14 +41,16 @@ public:
 
 private:
     GameManager m_gameManager;                           // 游戏数据管理
-    util::AsyncFurture<void> m_startupUpdateTask;         // 启动更新检查任务
+    std::stop_source m_startupStopSource;                // 启动更新检查与源同步取消令牌
+    std::stop_source m_updateStopSource;                 // 更新下载取消令牌
+    std::stop_source m_collectLogsStopSource;            // 收集日志取消令牌
     util::AsyncFurture<void> m_nacpLoader;                // 异步 NACP 加载任务
     util::AsyncFurture<void> m_clearTask;                 // 异步清空中转站任务
     util::AsyncFurture<void> m_deleteGameTask;            // 异步删除项目任务
     util::AsyncFurture<void> m_deleteIconCacheTask;       // 异步删除图标缓存任务
-    util::AsyncFurture<void> m_updateTask;                // 异步下载更新任务
     util::AsyncFurture<void> m_resetTask;                 // 异步重置状态任务
     brls::VoidEvent::Subscription m_windowSizeChangedSubscription; // 窗口尺寸事件订阅
+    bool m_windowSizeSubscribed = false;                 // 是否仍处于窗口尺寸事件订阅状态
     std::atomic<int> m_focusedIndex{0};                   // 当前焦点索引（后台线程读，主线程写）
     bool m_nacpComplete = false;                          // NACP 加载是否完成
     bool m_allowForcedUpdate = true;                      // 本次是否允许弹出强制更新
@@ -147,6 +152,9 @@ private:
 
     /** @brief 删除游戏图标缓存 */
     void deleteIconCache();
+
+    /** @brief 收集诊断日志与崩溃报告到 SD 卡 */
+    void collectLogs();
 
     /** @brief 创建重置状态说明内容 */
     brls::Box* createResetStateBox();

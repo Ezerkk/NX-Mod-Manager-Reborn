@@ -5,6 +5,7 @@
 #include "ui/activity/shellActivity.hpp"
 #include "core/audio.hpp"
 #include "ui/view/dialog/customDialog.hpp"
+#include "utils/appLog.hpp"
 #include <borealis/core/i18n.hpp>
 
 ShellActivity::ShellActivity(Page* rootPage)
@@ -51,6 +52,9 @@ bool ShellActivity::handleBack() {
 void ShellActivity::showExitConfirmation() {
     CustomDialog::show(brls::getStr("view/shell/exitConfirm"), {
         {brls::getStr("view/dialog/cancel"), [] { CustomDialog::close(); }},
-        {brls::getStr("view/dialog/confirm"), [] { CustomDialog::close([] { brls::Application::quit(); }); }},
+        {brls::getStr("view/dialog/confirm"), [] {
+            appLog::info("Shell", "Exit confirmed by user");
+            CustomDialog::close([] { brls::Application::quit(); });
+        }},
     });
 }

@@ -9,6 +9,8 @@
 
 #pragma once
 
+#include <chrono>
+#include <cstddef>
 #include <mutex>
 #include <optional>
 #include <stop_token>
@@ -26,8 +28,11 @@ class TidMapCache {
 public:
     static TidMapCache& instance();
 
-    /** @brief Ensure local/romfs map is loaded, and attempt remote GitHub sync once per session */
+    /** @brief Ensure local/romfs map is loaded, and periodically sync remote GitHub tid_map.json (ETag + 15m TTL) */
     void ensureLoaded(std::stop_token token = {});
+
+    /** @brief Force the next ensureLoaded() call to re-check remote GitHub tid_map.json immediately */
+    void invalidateRemote();
 
     /** @brief Lookup a TID (16-char uppercase hex) in the static or session-resolved map */
     std::optional<TidMapEntry> findByTid(const std::string& tid) const;
@@ -37,6 +42,12 @@ public:
 
     /** @brief Cache a runtime-resolved TID -> GameBanana ID mapping in memory for this session */
     void cacheResolved(const std::string& tid, int gamebananaId, const std::string& name);
+
+    /** @brief Loaded tid_map.json schema version */
+    int loadedVersion() const;
+
+    /** @brief Number of entries currently cached */
+    size_t entryCount() const;
 
 private:
     TidMapCache() = default;
@@ -48,7 +59,9 @@ private:
 
     mutable std::mutex m_mutex;
     bool m_localLoaded = false;
-    bool m_remoteAttempted = false;
+    bool m_hasCheckedRemote = false;
+    bool m_forceRemoteRefresh = false;
+    std::chrono::steady_clock::time_point m_lastRemoteCheck{};
     int m_loadedVersion = 0;
     std::unordered_map<std::string, TidMapEntry> m_entries;
     std::vector<std::string> m_order;

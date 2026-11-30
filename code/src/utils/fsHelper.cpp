@@ -55,17 +55,23 @@ uint32_t createDir(const FsPath& path) {
 }
 
 bool ensureDir(const FsPath& path) {
-    if (dirExists(path)) return true;
+    std::string normalized(path);
+    while (normalized.size() > 1 && normalized.back() == '/') {
+        normalized.pop_back();
+    }
+    if (normalized.empty() || normalized == "/") return true;
+    FsPath normPath(normalized);
+    if (dirExists(normPath)) return true;
     FsFileSystem* fs = getSdFs();
     if (!fs) return false;
     /* 递归确保父目录存在 */
-    std::string parent(path);
-    auto pos = parent.rfind('/');
+    auto pos = normalized.rfind('/');
     if (pos != 0 && pos != std::string::npos) {
-        parent.resize(pos);
+        std::string parent = normalized.substr(0, pos);
         if (!ensureDir(parent)) return false;
     }
-    return R_SUCCEEDED(fsFsCreateDirectory(fs, path));
+    Result rc = fsFsCreateDirectory(fs, normPath);
+    return R_SUCCEEDED(rc) || rc == 0x402;
 }
 
 std::vector<std::string> listSubDirs(const FsPath& path) {

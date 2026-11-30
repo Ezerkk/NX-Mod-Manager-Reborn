@@ -11,6 +11,7 @@
 #include "common/config.hpp"
 #include "common/settings.hpp"
 #include "store/tidMap.hpp"
+#include "utils/appLog.hpp"
 #include "utils/format.hpp"
 #include "utils/fsHelper.hpp"
 #include "utils/gameNacp.hpp"
@@ -28,6 +29,7 @@ namespace {
 
 constexpr size_t MAX_CHEAT_JSON_BYTES = 2 * 1024 * 1024; // 2 MB RAM cap per per-TID cheat JSON
 constexpr size_t MAX_CACHE_ENTRIES = 4;                  // Tiny LRU cache for Applet Mode safety
+constexpr auto CHEAT_CACHE_TTL = std::chrono::minutes(10); // Auto-expire cached cheat JSONs after 10 min
 constexpr size_t MAX_PREVIEW_CHEAT_TITLES = 60;
 
 std::string toUpperCopy(const std::string& s) {
@@ -204,6 +206,12 @@ std::string GitHubCheatsProvider::getBranch() const {
     return branch.empty() ? std::string(config::cheatsDbBranch) : branch;
 }
 
+void GitHubCheatsProvider::refreshCatalog() {
+    std::lock_guard<std::mutex> lock(m_cacheMutex);
+    m_jsonCache.clear();
+    appLog::info("GitHubCheats", "Cleared cheat JSON cache for refresh");
+}
+
 bool GitHubCheatsProvider::fetchRawJsonCached(
     const std::string& relPath,
     std::string& outBody,
@@ -213,14 +221,20 @@ bool GitHubCheatsProvider::fetchRawJsonCached(
     outBody.clear();
     outHttpStatus = 0;
 
+    auto now = std::chrono::steady_clock::now();
     std::string cacheKey = getRepo() + ":" + getBranch() + ":" + relPath;
     {
         std::lock_guard<std::mutex> lock(m_cacheMutex);
-        for (const auto& item : m_jsonCache) {
-            if (item.key == cacheKey) {
-                outBody = item.body;
-                outHttpStatus = 200;
-                return true;
+        for (auto it = m_jsonCache.begin(); it != m_jsonCache.end(); ) {
+            if (it->key == cacheKey) {
+                if ((now - it->fetchedAt) < CHEAT_CACHE_TTL) {
+                    outBody = it->body;
+                    outHttpStatus = 200;
+                    return true;
+                }
+                it = m_jsonCache.erase(it);
+            } else {
+                ++it;
             }
         }
     }
@@ -253,7 +267,7 @@ bool GitHubCheatsProvider::fetchRawJsonCached(
         if (m_jsonCache.size() >= MAX_CACHE_ENTRIES) {
             m_jsonCache.erase(m_jsonCache.begin());
         }
-        m_jsonCache.push_back({cacheKey, buffer});
+        m_jsonCache.push_back({cacheKey, buffer, std::chrono::steady_clock::now()});
     }
 
     outBody = std::move(buffer);

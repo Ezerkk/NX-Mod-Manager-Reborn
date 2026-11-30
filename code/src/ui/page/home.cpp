@@ -11,6 +11,7 @@
 #include "core/frameQueue.hpp"
 #include "core/modManager.hpp"
 #include "core/storeGameIconCache.hpp"
+#include "store/tidMap.hpp"
 #include "ui/dataSource/gameCardDS.hpp"
 #include "ui/navigation/navigationGroups.hpp"
 #include "ui/page/addGame.hpp"
@@ -25,8 +26,10 @@
 #include "ui/view/dialog/scrollDialog.hpp"
 #include "ui/view/gameCard.hpp"
 #include "ui/view/longTextBox.hpp"
+#include "utils/appLog.hpp"
 #include "utils/format.hpp"
 #include "utils/keyboard.hpp"
+#include "utils/threadPool.hpp"
 #include <algorithm>
 #include <borealis/core/cache_helper.hpp>
 #include <borealis/core/i18n.hpp>
@@ -41,6 +44,22 @@ Home::Home() {
     inflateFromXMLRes("xml/view/page/home.xml");
 
     setHeader();
+}
+
+Home::~Home() {
+    m_startupStopSource.request_stop();
+    m_updateStopSource.request_stop();
+    m_collectLogsStopSource.request_stop();
+    m_nacpLoader.request_stop();
+    m_clearTask.request_stop();
+    m_deleteGameTask.request_stop();
+    m_deleteIconCacheTask.request_stop();
+    m_resetTask.request_stop();
+
+    if (m_windowSizeSubscribed) {
+        brls::Application::getWindowSizeChangedEvent()->unsubscribe(m_windowSizeChangedSubscription);
+        m_windowSizeSubscribed = false;
+    }
 }
 
 void Home::setHeader() {
@@ -464,6 +483,35 @@ void Home::deleteIconCache() {
     });
 }
 
+void Home::collectLogs() {
+    m_collectLogsStopSource.request_stop();
+    m_collectLogsStopSource = std::stop_source{};
+    auto token = m_collectLogsStopSource.get_token();
+
+    size_t localGameCount = m_gameManager.games().size();
+    CustomDialog::show(brls::getStr("page/home/collectingLogs"), {}, [] {});
+
+    ThreadPool::instance().submit([localGameCount](std::stop_token token) {
+        if (token.stop_requested()) return;
+        std::string extra = "LocalGames=" + std::to_string(localGameCount);
+        auto res = appLog::collectDiagnosticBundle(extra);
+        if (token.stop_requested()) return;
+
+        brls::sync([res = std::move(res), token]() {
+            if (token.stop_requested()) return;
+            if (res.success) {
+                CustomDialog::show(
+                    brls::getStr("page/home/collectLogsSuccess", res.exportDir, res.totalFiles, res.copiedCrashReports),
+                    {{brls::getStr("page/home/ok"), [] { CustomDialog::close(); }}});
+            } else {
+                CustomDialog::show(
+                    brls::getStr("page/home/collectLogsFailed", res.error),
+                    {{brls::getStr("page/home/ok"), [] { CustomDialog::close(); }}});
+            }
+        });
+    }, token);
+}
+
 brls::Box* Home::createResetStateBox() {
     LongTextBoxConfig content;
 
@@ -629,6 +677,11 @@ void Home::setupSettingsMenu() {
     iconCacheItem.setIcon(format::themedIconPath("img/menu/fixIcon"));
     iconCacheItem.setBadge("\uE14A");
     iconCacheItem.onSelected([this]{ deleteIconCache(); });
+
+    auto& collectLogsItem = m_assistFeaturesMenu.addAction(brls::getStr("page/home/collectLogsItem"), brls::getStr("page/home/collectLogsDesc"));
+    collectLogsItem.setIcon(format::themedIconPath("img/menu/folder"));
+    collectLogsItem.setBadge("\uE14A");
+    collectLogsItem.onSelected([this]{ collectLogs(); });
 
     auto& resetItem = m_assistFeaturesMenu.addAction(brls::getStr("page/home/resetState"), brls::getStr("page/home/resetStateBody"));
     resetItem.setIcon(format::themedIconPath("img/menu/restoreTitle"));
@@ -823,10 +876,14 @@ void Home::setupMenu() {
 // 延迟到下一次主线程任务中取消订阅。
 void Home::startCardLoader() {
     auto* event = brls::Application::getWindowSizeChangedEvent();
+    m_windowSizeSubscribed = true;
     m_windowSizeChangedSubscription = event->subscribe([this, event] {
         submitNextCard();
         brls::sync([this, event] {
-            event->unsubscribe(m_windowSizeChangedSubscription);
+            if (m_windowSizeSubscribed) {
+                event->unsubscribe(m_windowSizeChangedSubscription);
+                m_windowSizeSubscribed = false;
+            }
         });
     });
 }
@@ -914,7 +971,16 @@ void Home::finishNacpLoading() {
 void Home::startStartupUpdateCheck() {
     if (!deviceInfo::Network::isAvailable()) return;
 
-    m_startupUpdateTask = util::async([this](std::stop_token token) {
+    m_startupStopSource.request_stop();
+    m_startupStopSource = std::stop_source{};
+    auto token = m_startupStopSource.get_token();
+
+    ThreadPool::instance().submit([this](std::stop_token token) {
+        // Proactively refresh TID map from GitHub on startup so newly added Switch titles
+        // are recognized immediately in the online store without requiring a new .nro release.
+        TidMapCache::instance().ensureLoaded(token);
+        if (token.stop_requested()) return;
+
         auto& updater = AppUpdater::instance();
         updater.check(token, APP_VERSION);
         if (token.stop_requested()) return;
@@ -928,7 +994,7 @@ void Home::startStartupUpdateCheck() {
 
             showForcedUpdateDialog();
         });
-    });
+    }, token);
 }
 
 brls::Box* Home::createUpdateDetailBox() {
@@ -967,7 +1033,11 @@ void Home::startUpdateDownload() {
     ProgressDialog::setLeftText(brls::getStr("page/home/calculating"));
     ProgressDialog::setRightText("--:--");
 
-    m_updateTask = util::async([](std::stop_token token) {
+    m_updateStopSource.request_stop();
+    m_updateStopSource = std::stop_source{};
+    auto updateToken = m_updateStopSource.get_token();
+
+    ThreadPool::instance().submit([](std::stop_token token) {
         constexpr size_t minUpdateFileSize = 1024 * 1024;
         using Clock = std::chrono::steady_clock;
         auto lastProgressTime = Clock::now();
@@ -1034,7 +1104,7 @@ void Home::startUpdateDownload() {
                 brls::Application::quit();
             });
         });
-    });
+    }, updateToken);
 }
 
 void Home::showDuplicateWarning(int duplicateCount) {

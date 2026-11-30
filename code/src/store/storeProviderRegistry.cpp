@@ -4,6 +4,8 @@
 
 #include "store/storeProviderRegistry.hpp"
 #include "store/stubStoreProvider.hpp"
+#include "store/tidMap.hpp"
+#include "utils/appLog.hpp"
 
 StoreProviderRegistry& StoreProviderRegistry::instance() {
     static StoreProviderRegistry reg;
@@ -86,4 +88,13 @@ std::vector<std::shared_ptr<IModStoreProvider>> StoreProviderRegistry::providers
 size_t StoreProviderRegistry::providerCount() const {
     std::lock_guard lock(m_mutex);
     return m_providers.size();
+}
+
+void StoreProviderRegistry::refreshAllProviders() {
+    appLog::info("Store", "Manual/auto refresh requested for all sources and TID maps");
+    TidMapCache::instance().invalidateRemote();
+    auto list = providers();
+    for (const auto& prov : list) {
+        if (prov) prov->refreshCatalog();
+    }
 }

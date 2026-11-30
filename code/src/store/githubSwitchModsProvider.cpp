@@ -14,6 +14,7 @@
 #include "api/utils.hpp"
 #include "common/config.hpp"
 #include "store/tidMap.hpp"
+#include "utils/appLog.hpp"
 #include "utils/format.hpp"
 #include "utils/fsHelper.hpp"
 #include "utils/gameNacp.hpp"
@@ -36,6 +37,7 @@ constexpr size_t MAX_TREE_JSON_BYTES = 1 * 1024 * 1024;  // 1 MB RAM cap for git
 constexpr size_t MAX_DESC_TEXT_BYTES = 64 * 1024;        // 64 KB RAM cap for description.txt
 constexpr size_t MAX_DESC_CACHE_ITEMS = 8;
 constexpr size_t DOWNLOAD_IO_BUFFER_BYTES = 64 * 1024;
+constexpr auto TREE_REFRESH_INTERVAL = std::chrono::minutes(15); // Auto-revalidate upstream repo tree via ETag (0 quota on 304)
 
 std::string toUpperCopy(const std::string& s) {
     std::string out = s;
@@ -388,30 +390,21 @@ std::string GitHubSwitchModsProvider::etagCachePath() const {
         ((m_providerId == StoreProviderId::CucholixMods) ? "cucholix_tree.etag" : "theboy181_tree.etag");
 }
 
-void GitHubSwitchModsProvider::loadCucholixTidMapLocked() {
-    if (m_cucholixMapLoaded) return;
-    m_cucholixMapLoaded = true;
+void GitHubSwitchModsProvider::refreshCatalog() {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_forceIndexRefresh = true;
+    m_cucholixRemoteChecked = false;
+    m_descCache.clear();
+    appLog::info("GitHubMods", "Marked " + providerKey() + " for catalog refresh");
+}
 
-    std::FILE* fp = std::fopen("romfs:/data/cucholix_tids.json", "rb");
-    if (!fp) return;
-    if (std::fseek(fp, 0, SEEK_END) != 0) {
-        std::fclose(fp);
-        return;
-    }
-    long len = std::ftell(fp);
-    if (len <= 0 || len > 512 * 1024 || std::fseek(fp, 0, SEEK_SET) != 0) {
-        std::fclose(fp);
-        return;
-    }
-    std::vector<char> buf(static_cast<size_t>(len));
-    size_t got = std::fread(buf.data(), 1, buf.size(), fp);
-    std::fclose(fp);
-    if (got == 0) return;
-
-    yyjson_doc* doc = yyjson_read(buf.data(), got, 0);
-    if (!doc) return;
+bool GitHubSwitchModsProvider::parseCucholixTidJsonLocked(const char* data, size_t size) {
+    if (!data || size == 0) return false;
+    yyjson_doc* doc = yyjson_read(data, size, 0);
+    if (!doc) return false;
     yyjson_val* root = yyjson_doc_get_root(doc);
     yyjson_val* games = root ? yyjson_obj_get(root, "games") : nullptr;
+    size_t added = 0;
     if (games && yyjson_is_obj(games)) {
         yyjson_val* key = nullptr;
         yyjson_val* val = nullptr;
@@ -421,10 +414,85 @@ void GitHubSwitchModsProvider::loadCucholixTidMapLocked() {
             const char* v = yyjson_get_str(val);
             if (k && *k && v && isValidHexTid16(v)) {
                 m_cucholixTidMap[k] = toUpperCopy(v);
+                added++;
             }
         }
     }
     yyjson_doc_free(doc);
+    return added > 0;
+}
+
+void GitHubSwitchModsProvider::loadCucholixTidMapLocked() {
+    if (m_cucholixMapLoaded) return;
+    m_cucholixMapLoaded = true;
+
+    // 1. Load bundled RomFS cucholix_tids.json baseline
+    std::FILE* fp = std::fopen("romfs:/data/cucholix_tids.json", "rb");
+    if (fp) {
+        if (std::fseek(fp, 0, SEEK_END) == 0) {
+            long len = std::ftell(fp);
+            if (len > 0 && len <= 512 * 1024 && std::fseek(fp, 0, SEEK_SET) == 0) {
+                std::vector<char> buf(static_cast<size_t>(len));
+                size_t got = std::fread(buf.data(), 1, buf.size(), fp);
+                if (got > 0) parseCucholixTidJsonLocked(buf.data(), got);
+            }
+        }
+        std::fclose(fp);
+    }
+
+    // 2. Overlay SD-cached remote cucholix_tids.json if present
+    auto sdBytes = fs::readFile(config::cucholixTidsCachePath);
+    if (!sdBytes.empty()) {
+        parseCucholixTidJsonLocked(reinterpret_cast<const char*>(sdBytes.data()), sdBytes.size());
+    }
+}
+
+void GitHubSwitchModsProvider::syncRemoteCucholixTidMap(std::stop_token token, bool forceRefresh) {
+    if (m_providerId != StoreProviderId::CucholixMods || token.stop_requested()) return;
+
+    auto now = std::chrono::steady_clock::now();
+    bool shouldSync = false;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        loadCucholixTidMapLocked();
+        if (forceRefresh || !m_cucholixRemoteChecked || (now - m_lastCucholixRemoteCheck) >= TREE_REFRESH_INTERVAL) {
+            shouldSync = true;
+            m_cucholixRemoteChecked = true;
+            m_lastCucholixRemoteCheck = now;
+        }
+    }
+    if (!shouldSync) return;
+
+    http::Request req;
+    req.method = http::Method::Get;
+    req.url = config::cucholixTidsUrl;
+    req.token = token;
+    if (!forceRefresh && fs::fileExists(config::cucholixTidsCachePath)) {
+        auto etagBytes = fs::readFile(config::cucholixTidsEtagPath);
+        if (!etagBytes.empty()) {
+            std::string etag = trimCopy(std::string(reinterpret_cast<const char*>(etagBytes.data()), etagBytes.size()));
+            if (!etag.empty()) req.headers.push_back({"If-None-Match", etag});
+        }
+    }
+
+    auto resp = http::requestToMemory(req);
+    if (token.stop_requested() || resp.cancelled) return;
+    if (resp.statusCode == 304) {
+        appLog::info("GitHubMods", "Remote cucholix_tids.json up to date (HTTP 304)");
+        return;
+    }
+    if (!api::utils::isOk(resp) || resp.body.empty()) return;
+
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (parseCucholixTidJsonLocked(reinterpret_cast<const char*>(resp.body.data()), resp.body.size())) {
+        fs::ensureDir(config::modShopDir);
+        fs::writeFile(config::cucholixTidsCachePath, resp.body.data(), resp.body.size());
+        std::string newEtag = trimCopy(getResponseHeader(resp, "etag"));
+        if (!newEtag.empty()) {
+            fs::writeFile(config::cucholixTidsEtagPath, newEtag.data(), newEtag.size());
+        }
+        appLog::info("GitHubMods", "Updated cucholix_tids.json (" + std::to_string(m_cucholixTidMap.size()) + " entries)");
+    }
 }
 
 bool GitHubSwitchModsProvider::ensureIndexLoaded(
@@ -432,15 +500,27 @@ bool GitHubSwitchModsProvider::ensureIndexLoaded(
     std::stop_token token,
     std::string& outError) {
 
+    auto now = std::chrono::steady_clock::now();
+    bool alreadyLoaded = false;
+    bool forceRefresh = false;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        if (m_indexLoaded) return true;
+        alreadyLoaded = m_indexLoaded;
+        forceRefresh = m_forceIndexRefresh;
+        if (m_indexLoaded && !m_forceIndexRefresh && (now - m_lastIndexCheck) < TREE_REFRESH_INTERVAL) {
+            return true;
+        }
     }
 
     if (token.stop_requested()) return false;
 
     TidMapCache::instance().ensureLoaded(token);
     if (token.stop_requested()) return false;
+
+    if (m_providerId == StoreProviderId::CucholixMods) {
+        syncRemoteCucholixTidMap(token, forceRefresh);
+        if (token.stop_requested()) return false;
+    }
 
     // Load cached ETag and SD JSON fallback if available
     std::string cachedEtag;
@@ -450,7 +530,7 @@ bool GitHubSwitchModsProvider::ensureIndexLoaded(
     }
     auto cachedTreeBytes = fs::readFile(treeCachePath());
 
-    // Fetch GitHub recursive tree (1 API request per session; 304 Not Modified costs 0 rate limit)
+    // Fetch GitHub recursive tree (304 Not Modified costs 0 rate-limit quota)
     std::string url = "https://api.github.com/repos/" + repoSlug() + "/git/trees/" + repoBranch() + "?recursive=1";
     http::Request req;
     req.method = http::Method::Get;
@@ -476,6 +556,7 @@ bool GitHubSwitchModsProvider::ensureIndexLoaded(
 
     const char* jsonPtr = nullptr;
     size_t jsonLen = 0;
+    bool needsReparse = true;
 
     if (!overflow && api::utils::isOk(resp) && !body.empty()) {
         jsonPtr = body.data();
@@ -486,22 +567,40 @@ bool GitHubSwitchModsProvider::ensureIndexLoaded(
         if (!newEtag.empty()) {
             fs::writeFile(etagCachePath(), newEtag.data(), newEtag.size());
         }
-    } else if ((resp.statusCode == 304 || !cachedTreeBytes.empty()) && !cachedTreeBytes.empty()) {
-        // Use valid SD cache on HTTP 304 Not Modified or rate-limit/offline fallback
-        jsonPtr = reinterpret_cast<const char*>(cachedTreeBytes.data());
-        jsonLen = cachedTreeBytes.size();
+        appLog::info("GitHubMods", "Fetched fresh tree for " + repoSlug() + " (" + std::to_string(body.size()) + " bytes)");
+    } else if (resp.statusCode == 304 && !cachedTreeBytes.empty()) {
+        appLog::info("GitHubMods", "Tree for " + repoSlug() + " up to date (HTTP 304)");
+        if (alreadyLoaded && !forceRefresh) {
+            needsReparse = false;
+        } else {
+            jsonPtr = reinterpret_cast<const char*>(cachedTreeBytes.data());
+            jsonLen = cachedTreeBytes.size();
+        }
+    } else if (!cachedTreeBytes.empty()) {
+        appLog::warn("GitHubMods", "Using SD cache fallback for " + repoSlug() + " (HTTP " + std::to_string(resp.statusCode) + ")");
+        if (alreadyLoaded && !forceRefresh) {
+            needsReparse = false;
+        } else {
+            jsonPtr = reinterpret_cast<const char*>(cachedTreeBytes.data());
+            jsonLen = cachedTreeBytes.size();
+        }
     } else {
         outError = api::utils::responseErrorMessage(resp);
+        appLog::error("GitHubMods", "Tree load failed for " + repoSlug() + ": " + outError);
         return false;
     }
 
     std::lock_guard<std::mutex> lock(m_mutex);
-    if (m_indexLoaded) return true;
-    if (!parseTreeLocked(jsonPtr, jsonLen, installedTids)) {
-        outError = api::utils::getParseErrorMessage();
-        return false;
+    if (needsReparse) {
+        if (!parseTreeLocked(jsonPtr, jsonLen, installedTids)) {
+            outError = api::utils::getParseErrorMessage();
+            appLog::error("GitHubMods", "Tree parse failed for " + repoSlug());
+            return false;
+        }
+        m_indexLoaded = true;
     }
-    m_indexLoaded = true;
+    m_forceIndexRefresh = false;
+    m_lastIndexCheck = std::chrono::steady_clock::now();
     return true;
 }
 

@@ -20,6 +20,7 @@
 #include "ui/view/imageViewer.hpp"
 #include "ui/view/qrCodeView.hpp"
 #include "ui/view/storeFileCard.hpp"
+#include "utils/appLog.hpp"
 #include "utils/archiveExtractor.hpp"
 #include "utils/format.hpp"
 #include "utils/fsHelper.hpp"
@@ -912,6 +913,7 @@ void StoreModDetail::startDownload(bool updateMode) {
                 return;
             }
             if (!extractRes.success) {
+                appLog::error("StoreModDetail", "Extraction failed for " + modName + ": " + extractRes.error);
                 fs::removeDirAll(extractDir);
                 brls::sync([error = std::move(extractRes.error), token] {
                     if (token.stop_requested()) return;
@@ -921,6 +923,7 @@ void StoreModDetail::startDownload(bool updateMode) {
             }
 
             archiveExtractor::normalizeExtractedModDir(extractDir, gameTid, modDirName);
+            appLog::info("StoreModDetail", "Extracted & normalized " + modName + " (" + gameTid + ")");
             stagedPath = extractDir;
             isZip = false;
         }
@@ -955,6 +958,7 @@ void StoreModDetail::finishDownloadOnMainThread(const std::string& gameTid, cons
     if (gameIndex >= 0) loadGameMetadata(gameIndex, gameTid);
     m_gameManager.setPendingFocusPath(gameDir);
     m_installedIcon->setVisibility(brls::Visibility::VISIBLE);
+    appLog::info("StoreModDetail", "Download complete: " + modName + " -> " + gameDir);
     showCompleteDialog(brls::getStr("page/storeModDetail/downloadComplete", modName));
 }
 

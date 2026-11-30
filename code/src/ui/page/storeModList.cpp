@@ -548,6 +548,18 @@ void StoreModList::setupFilterMenu() {
         });
     });
 
+    auto& refreshItem = m_filterMenu.addAction(
+        brls::getStr("page/storeGameList/refreshSources"),
+        brls::getStr("page/storeGameList/refreshSourcesDesc"));
+    refreshItem.setIcon(format::themedIconPath("img/menu/onlineFetch"));
+    refreshItem.setBadge("\uE14A");
+    refreshItem.onSelected([this] {
+        StoreProviderRegistry::instance().refreshAllProviders();
+        loadCategoryMenu();
+        m_filterDirty = true;
+    });
+    refreshItem.setBack();
+
     auto& resetItem = m_filterMenu.addAction(brls::getStr("page/storeModList/resetFilter"), brls::getStr("page/storeModList/resetFilterDesc"));
     resetItem.setIcon(format::themedIconPath("img/menu/restoreTitle"));
     resetItem.setBadge("\uE14A");

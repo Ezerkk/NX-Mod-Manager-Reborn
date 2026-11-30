@@ -33,19 +33,27 @@ KeyboardInput::KeyboardInput(std::function<void(std::string)> onConfirm, std::st
     }
     m_content->addView(m_keyboard);
 
-    // +：确认输入
+    // +：确认输入（延迟到 brls::sync 关闭，避免 handleAction 内同步 delete 引发 UAF）
     m_keyboard->registerAction(brls::getStr("view/keyboardInput/confirm"), brls::BUTTON_START, [this, onConfirm](brls::View*) mutable {
+        if (m_closing) return true;
+        m_closing = true;
         Audio::instance()->play(SoundEffect::Enter);
         std::string text = m_keyboard->getInputText();
-        closeInput();
-        if (onConfirm) onConfirm(std::move(text));
+        brls::sync([onConfirm, text = std::move(text)]() mutable {
+            brls::Application::popActivity(brls::TransitionAnimation::NONE);
+            if (onConfirm) onConfirm(std::move(text));
+        });
         return true;
     });
 
     // X：返回
     m_keyboard->registerAction(brls::getStr("view/keyboardInput/back"), brls::BUTTON_X, [this](brls::View*) {
+        if (m_closing) return true;
+        m_closing = true;
         Audio::instance()->play(SoundEffect::Enter);
-        closeInput();
+        brls::sync([] {
+            brls::Application::popActivity(brls::TransitionAnimation::NONE);
+        });
         return true;
     });
 }

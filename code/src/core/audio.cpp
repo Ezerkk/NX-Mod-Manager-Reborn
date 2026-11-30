@@ -4,6 +4,7 @@
  */
 
 #include "core/audio.hpp"
+#include <cstdlib>
 #include <switch.h>
 
 struct SoundMapping {
@@ -52,13 +53,50 @@ Audio::Audio(bool muted)
 }
 
 Audio::~Audio() {
-    if (m_init) {
-        for (int i = 0; i < static_cast<int>(SoundEffect::MAX); i++) {
-            if (m_sounds[i] != PLSR_PLAYER_INVALID_SOUND) plsrPlayerFree(m_sounds[i]);
-        }
-        plsrPlayerExit();
+    shutdown();
+    if (s_instance == this) {
+        s_instance = nullptr;
     }
-    s_instance = nullptr;
+}
+
+void Audio::shutdown() {
+    if (!m_init) return;
+    m_muted = true;
+    m_init = false;
+
+    // 1. Stop any currently playing sound voices before shutting down audren
+    for (int i = 0; i < static_cast<int>(SoundEffect::MAX); i++) {
+        if (m_sounds[i] != PLSR_PLAYER_INVALID_SOUND) {
+            plsrPlayerStop(m_sounds[i]);
+        }
+    }
+
+    // 2. Wait two audren frames so the DSP finishes processing the stop commands
+    audrenWaitFrame();
+    audrenWaitFrame();
+
+    // 3. Close audrv/audren FIRST so Horizon OS unmaps all DMA mempools atomically.
+    //    (switch-libpulsar's plsrPlayerFree() calls free(mempool) immediately after
+    //    audrvMemPoolDetach() without audrenWaitFrame(), causing a Switch exit crash
+    //    whenever a sound such as SoundEffect::Enter was recently played.)
+    plsrPlayerExit();
+
+    // 4. Now that audren is closed and no mempool is DSP-mapped, free heap buffers safely
+    for (int i = 0; i < static_cast<int>(SoundEffect::MAX); i++) {
+        if (m_sounds[i] != PLSR_PLAYER_INVALID_SOUND) {
+            auto* sound = const_cast<PLSR_PlayerSound*>(m_sounds[i]);
+            unsigned int chCount = sound->channelCount;
+            if (chCount > PLSR_PLAYER_SINK_CHANNELS) chCount = PLSR_PLAYER_SINK_CHANNELS;
+            for (unsigned int c = 0; c < chCount; c++) {
+                if (sound->channels[c].mempool != nullptr) {
+                    std::free(sound->channels[c].mempool);
+                    sound->channels[c].mempool = nullptr;
+                }
+            }
+            std::free(sound);
+            m_sounds[i] = PLSR_PLAYER_INVALID_SOUND;
+        }
+    }
 }
 
 void Audio::play(SoundEffect effect) {

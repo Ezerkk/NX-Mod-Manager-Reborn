@@ -38,6 +38,9 @@ public:
     /** @brief Number of registered providers */
     size_t providerCount() const;
 
+    /** @brief Force-refresh TID maps and all registered mod/cheat providers on next query */
+    void refreshAllProviders();
+
 private:
     StoreProviderRegistry();
 

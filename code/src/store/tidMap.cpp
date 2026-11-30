@@ -5,6 +5,7 @@
 #include "store/tidMap.hpp"
 #include "api/utils.hpp"
 #include "common/config.hpp"
+#include "utils/appLog.hpp"
 #include "utils/fsHelper.hpp"
 #include "utils/http.hpp"
 #include "yyjson.h"
@@ -12,6 +13,31 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+
+namespace {
+
+constexpr auto REMOTE_SYNC_INTERVAL = std::chrono::minutes(15);
+
+std::string trimCopy(const std::string& s) {
+    size_t start = 0;
+    while (start < s.size() && std::isspace(static_cast<unsigned char>(s[start]))) start++;
+    size_t end = s.size();
+    while (end > start && std::isspace(static_cast<unsigned char>(s[end - 1]))) end--;
+    return s.substr(start, end - start);
+}
+
+std::string getRespHeader(const http::Response& resp, const char* lowerName) {
+    for (const auto& h : resp.headers) {
+        std::string key = h.name;
+        std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+        });
+        if (key == lowerName) return trimCopy(h.value);
+    }
+    return "";
+}
+
+} // namespace
 
 TidMapCache& TidMapCache::instance() {
     static TidMapCache cache;
@@ -111,14 +137,34 @@ void TidMapCache::loadLocalFallbacksLocked() {
     }
 }
 
+void TidMapCache::invalidateRemote() {
+    std::lock_guard lock(m_mutex);
+    m_forceRemoteRefresh = true;
+}
+
+int TidMapCache::loadedVersion() const {
+    std::lock_guard lock(m_mutex);
+    return m_loadedVersion;
+}
+
+size_t TidMapCache::entryCount() const {
+    std::lock_guard lock(m_mutex);
+    return m_entries.size();
+}
+
 void TidMapCache::ensureLoaded(std::stop_token token) {
     bool shouldFetchRemote = false;
+    bool forceRefresh = false;
+    auto now = std::chrono::steady_clock::now();
     {
         std::lock_guard lock(m_mutex);
         loadLocalFallbacksLocked();
-        if (!m_remoteAttempted) {
-            m_remoteAttempted = true;
+        if (m_forceRemoteRefresh || !m_hasCheckedRemote || (now - m_lastRemoteCheck) >= REMOTE_SYNC_INTERVAL) {
             shouldFetchRemote = true;
+            forceRefresh = m_forceRemoteRefresh;
+            m_hasCheckedRemote = true;
+            m_forceRemoteRefresh = false;
+            m_lastRemoteCheck = now;
         }
     }
 
@@ -128,16 +174,48 @@ void TidMapCache::ensureLoaded(std::stop_token token) {
     req.method = http::Method::Get;
     req.url = config::tidMapUrl;
     req.token = token;
-    auto resp = http::requestToMemory(req);
-    if (token.stop_requested() || !api::utils::isOk(resp) || resp.body.empty()) return;
 
-    // Validate JSON and only apply if remote version >= current loaded version
+    if (!forceRefresh && fs::fileExists(config::tidMapCachePath)) {
+        auto etagBytes = fs::readFile(config::tidMapEtagPath);
+        if (!etagBytes.empty()) {
+            std::string etag = trimCopy(std::string(reinterpret_cast<const char*>(etagBytes.data()), etagBytes.size()));
+            if (!etag.empty()) {
+                req.headers.push_back({"If-None-Match", etag});
+            }
+        }
+    }
+
+    auto resp = http::requestToMemory(req);
+    if (token.stop_requested() || resp.cancelled) {
+        // Restore check state if cancelled before completing
+        std::lock_guard lock(m_mutex);
+        if (forceRefresh) m_forceRemoteRefresh = true;
+        return;
+    }
+
+    if (resp.statusCode == 304) {
+        appLog::info("TidMap", "Remote tid_map.json up to date (HTTP 304)");
+        return;
+    }
+
+    if (!api::utils::isOk(resp) || resp.body.empty()) {
+        appLog::warn("TidMap", "Remote tid_map.json fetch failed (HTTP " + std::to_string(resp.statusCode) + ")");
+        return;
+    }
+
+    // Validate JSON and apply if remote version >= current loaded version
     std::lock_guard lock(m_mutex);
     int remoteVersion = peekJsonVersion(reinterpret_cast<const char*>(resp.body.data()), resp.body.size());
     if (remoteVersion >= m_loadedVersion &&
         parseJsonLocked(reinterpret_cast<const char*>(resp.body.data()), resp.body.size())) {
         fs::ensureDir(config::modShopDir);
         fs::writeFile(config::tidMapCachePath, resp.body.data(), resp.body.size());
+        std::string newEtag = getRespHeader(resp, "etag");
+        if (!newEtag.empty()) {
+            fs::writeFile(config::tidMapEtagPath, newEtag.data(), newEtag.size());
+        }
+        appLog::info("TidMap", "Updated tid_map.json to v" + std::to_string(m_loadedVersion) +
+                               " (" + std::to_string(m_entries.size()) + " entries)");
     }
 }
 

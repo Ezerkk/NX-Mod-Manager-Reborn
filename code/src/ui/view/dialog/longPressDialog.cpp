@@ -128,7 +128,10 @@ public:
             if (m_holdTime >= m_holdSeconds) {
                 m_confirmed = true;
                 Audio::instance()->play(SoundEffect::Enter);
-                m_onConfirm();
+                auto cb = m_onConfirm;
+                brls::sync([cb = std::move(cb)]() {
+                    if (cb) cb();
+                });
             }
         } else if (m_holdTime > 0) {
             m_holdTime = 0;
