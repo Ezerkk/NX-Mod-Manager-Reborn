@@ -46,7 +46,7 @@ static std::atomic<bool> g_abortAll{false};
 static std::atomic<bool> g_httpAlive{false};
 static thread_local ThreadCurl tl_curl;
 
-/** @brief 创建 libcurl share handle，用于安全共享 DNS / SSL session */
+/** @brief 创建 libcurl share handle，仅安全共享 DNS 缓存（不跨线程共享 SSL session，避免长时间运行 TLS 会话过期竞态崩溃） */
 static void createShare() {
     if (g_share) return;
 
@@ -54,7 +54,6 @@ static void createShare() {
     if (!g_share) return;
 
     curl_share_setopt(g_share, CURLSHOPT_SHARE, CURL_LOCK_DATA_DNS);
-    curl_share_setopt(g_share, CURLSHOPT_SHARE, CURL_LOCK_DATA_SSL_SESSION);
     curl_share_setopt(g_share, CURLSHOPT_LOCKFUNC, shareLock);
     curl_share_setopt(g_share, CURLSHOPT_UNLOCKFUNC, shareUnlock);
 }
@@ -141,13 +140,13 @@ void init() {
     AppletType at = appletGetAppletType();
     bool fullRam = (at == AppletType_Application || at == AppletType_SystemApplication);
     if (fullRam) {
-        cfg.tcp_rx_buf_max_size = 512 * 1024;
-        cfg.num_bsd_sessions    = 4;
+        cfg.tcp_rx_buf_max_size = 256 * 1024;
+        cfg.num_bsd_sessions    = 8;
         cfg.sb_efficiency       = 4;
     } else {
-        // Conservative buffer footprint for Applet Mode stability
-        cfg.tcp_rx_buf_max_size = 256 * 1024;
-        cfg.num_bsd_sessions    = 3;
+        // Conservative buffer footprint with enough BSD sessions for 3 worker threads in Applet Mode
+        cfg.tcp_rx_buf_max_size = 128 * 1024;
+        cfg.num_bsd_sessions    = 4;
         cfg.sb_efficiency       = 2;
     }
     socketInitialize(&cfg);
@@ -224,10 +223,15 @@ std::string escape(const std::string& value) {
 
 // ── 内部回调 ──────────────────────────────────────────
 
-/** @brief libcurl 数据回调：把响应体追加到内存 buffer */
+constexpr size_t MAX_MEMORY_RESPONSE_BYTES = 16 * 1024 * 1024; // 16 MB hard cap to prevent Switch OOM
+
+/** @brief libcurl 数据回调：把响应体追加到内存 buffer（带安全上限） */
 static size_t writeMemoryCallback(void* ptr, size_t size, size_t nmemb, void* userdata) {
     auto* buf = static_cast<std::vector<uint8_t>*>(userdata);
     auto bytes = size * nmemb;
+    if (bytes > MAX_MEMORY_RESPONSE_BYTES || buf->size() + bytes > MAX_MEMORY_RESPONSE_BYTES) {
+        return 0; // Abort transfer cleanly instead of exhausting Switch RAM
+    }
     buf->insert(buf->end(), (uint8_t*)ptr, (uint8_t*)ptr + bytes);
     return bytes;
 }
@@ -316,17 +320,24 @@ static int cancelCallback(void* userdata, curl_off_t /*dltotal*/, curl_off_t /*d
 // ── 内部实现 ──────────────────────────────────────────
 
 /** @brief 设置所有请求共享的 curl 传输参数 */
-static void setCommonOptions(CURL* curl, std::stop_token* token) {
-    // 当前只共享 DNS/SSL session，不跨线程共享连接池。
-    if (g_share) curl_easy_setopt(curl, CURLOPT_SHARE, g_share);   // 共享 DNS/SSL session
+static void setCommonOptions(CURL* curl, std::stop_token* token, bool isMemoryRequest) {
+    // 仅共享 DNS 缓存，限制每线程连接池数量与存活时间，防止 Switch BSD socket / TLS 耗尽。
+    if (g_share) curl_easy_setopt(curl, CURLOPT_SHARE, g_share);
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);                  // 多线程必须关闭 SIGALRM 信号
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "NX-Mod-Manager-Reborn/" APP_VERSION);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);            // 自动跟随重定向
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);            // 跳过 SSL 证书验证
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);            // 跳过主机名验证
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);           // 连接超时 10 秒
+    if (isMemoryRequest) {
+        curl_easy_setopt(curl, CURLOPT_TIMEOUT, 60L);              // 内存 API 请求总超时 60 秒
+    }
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1024L);        // 低速阈值 1KB/s
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 30L);           // 低速持续 30 秒则断开
-    curl_easy_setopt(curl, CURLOPT_BUFFERSIZE, 512 * 1024L);       // 接收缓冲区 512KB
+    curl_easy_setopt(curl, CURLOPT_MAXCONNECTS, 2L);               // 限制单线程连接缓存，防止耗尽 BSD sessions
+    curl_easy_setopt(curl, CURLOPT_MAXAGE_CONN, 30L);              // 30 秒后回收空闲连接，避免休眠后死套接字
+    curl_easy_setopt(curl, CURLOPT_TCP_KEEPALIVE, 1L);
+    curl_easy_setopt(curl, CURLOPT_BUFFERSIZE, 128 * 1024L);       // 接收缓冲区 128KB（降低常驻内存）
     curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");           // 自动支持 gzip 压缩
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);                // 启用进度回调（用于取消检测）
     curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, cancelCallback);  // 取消检测回调
@@ -347,7 +358,7 @@ static curl_slist* createHeaders(const std::vector<Header>& requestHeaders) {
 }
 
 /** @brief 执行一次 HTTP 请求，由调用方决定响应体写入内存还是流式回调 */
-static void performRequest(const Request& request, Response& response, void* writeData, size_t (*writeCallback)(void*, size_t, size_t, void*)) {
+static void performRequest(const Request& request, Response& response, void* writeData, size_t (*writeCallback)(void*, size_t, size_t, void*), bool isMemoryRequest) {
     ActiveRequestGuard guard;
     CURL* curl = guard.handle;
     if (!curl) {
@@ -362,7 +373,7 @@ static void performRequest(const Request& request, Response& response, void* wri
     std::stop_token token = request.token;
     ProgressData progressData{&request.progress, &token};
 
-    setCommonOptions(curl, &token);
+    setCommonOptions(curl, &token, isMemoryRequest);
     if (headers) curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
     curl_easy_setopt(curl, CURLOPT_URL, request.url.c_str());
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeCallback);
@@ -397,14 +408,14 @@ static void performRequest(const Request& request, Response& response, void* wri
 
 Response requestToMemory(const Request& request) {
     Response response;
-    performRequest(request, response, &response.body, writeMemoryCallback);
+    performRequest(request, response, &response.body, writeMemoryCallback, true);
     return response;
 }
 
 Response requestStream(const Request& request, const std::function<bool(const uint8_t* data, size_t size)>& onData) {
     Response response;
     StreamData data{&onData};
-    performRequest(request, response, &data, writeStreamCallback);
+    performRequest(request, response, &data, writeStreamCallback, false);
     return response;
 }
 

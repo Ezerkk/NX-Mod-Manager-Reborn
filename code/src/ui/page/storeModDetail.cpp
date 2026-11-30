@@ -416,7 +416,7 @@ void StoreModDetail::loadScreenshot(int index, const std::string& url) {
         if (token.stop_requested()) return;
         imageDecoder::DecodedImage image;
         if (result.success && !result.data.empty()) {
-            image = imageDecoder::decodeAuto(result.data.data(), result.data.size());
+            image = imageDecoder::decodeAuto(result.data.data(), result.data.size(), 512, 360);
         }
         if (token.stop_requested()) return;
 
@@ -478,6 +478,10 @@ void StoreModDetail::inspectFileStructuresAsync() {
     // Cap inspection to first 5 files to stay fast and light on network/RAM
     size_t count = std::min<size_t>(files.size(), 5);
     std::vector<api::mod::StoreFileInfo> snapshot(files.begin(), files.begin() + static_cast<ptrdiff_t>(count));
+    std::string tidHint = m_manager.gameTid();
+    for (auto& s : snapshot) {
+        if (s.gameTidHint.empty()) s.gameTidHint = tidHint;
+    }
 
     ThreadPool::instance().submit([this, snapshot = std::move(snapshot), provider](std::stop_token token) mutable {
         for (size_t i = 0; i < snapshot.size(); ++i) {
@@ -614,11 +618,28 @@ void StoreModDetail::showDownloadConfirmDialog() {
     size_t idx = std::min(m_manager.selectedFileIndex(), detail.files.size() - 1);
     const auto& file = detail.files[idx];
 
-    std::string prompt = brls::getStr("page/storeModDetail/confirmDownload");
+    std::string prompt = (file.structureChecked && file.compatibility == api::mod::StoreFileCompat::Incompatible)
+        ? brls::getStr("page/storeModDetail/incompatibleDownloadWarn")
+        : brls::getStr("page/storeModDetail/confirmDownload");
     if (!file.fileName.empty()) {
         prompt += "\n\n" + file.fileName;
         if (file.fileSize > 0) prompt += " (" + format::fileSize(file.fileSize) + ")";
-        if (!file.compatibilitySummary.empty()) prompt += "\n" + file.compatibilitySummary;
+        if (file.structureChecked) {
+            if (file.compatibility == api::mod::StoreFileCompat::Compatible) {
+                prompt += "\n[OK] " + brls::getStr("page/storeModDetail/compatSwitchReady");
+                if (!file.compatibilitySummary.empty()) prompt += " " + file.compatibilitySummary;
+            } else if (file.compatibility == api::mod::StoreFileCompat::AutoAdapt) {
+                prompt += "\n[AUTO] " + brls::getStr("page/storeModDetail/compatSwitchAuto");
+                if (!file.compatibilitySummary.empty()) prompt += " " + file.compatibilitySummary;
+            } else if (file.compatibility == api::mod::StoreFileCompat::Incompatible) {
+                prompt += "\n[!] " + brls::getStr(file.hasPcFiles
+                    ? "page/storeModDetail/compatIncompatiblePc"
+                    : "page/storeModDetail/compatIncompatible");
+            }
+        }
+        if (file.hasLooseUiIcons) {
+            prompt += "\n" + brls::getStr("page/storeModDetail/compatLooseUiIcons");
+        }
     }
 
     CustomDialog::show(prompt, {

@@ -14,11 +14,20 @@
 
 namespace api::mod {
 
+/** @brief Pre-download Switch compatibility classification */
+enum class StoreFileCompat {
+    Unknown = 0,     // Archive file list unavailable or not yet inspected
+    Compatible,      // Native Switch LayeredFS / ARCropolis / Atmosphere cheat layout
+    AutoAdapt,       // Switch mod missing romfs/ or UE4 ~mods/ wrapper (auto-adapted on install)
+    Incompatible,    // PC-only (.exe/.dll/WindowsNoEditor), README-only, or unrecognized layout
+};
+
 /** @brief Downloadable file entry attached to a store mod/cheat */
 struct StoreFileInfo {
     std::string fileId;           // Provider-specific file ID (e.g., GameBanana File ID or GitHub path)
     std::string fileName;         // Original filename (e.g., mod.zip, mod.rar, A1B2C3D4.txt)
     std::string downloadUrl;      // Direct HTTPS download URL
+    std::string gameTidHint;      // Owning Switch Title ID (for game-specific compatibility inspection)
     int64_t fileSize = 0;         // File size in bytes (0 if unknown)
     std::string checksum;         // MD5/SHA/CRC checksum if provided by source
     std::string dateAdded;        // Upload timestamp (ISO 8601 or YYYY-MM-DD HH:MM:SS)
@@ -28,12 +37,17 @@ struct StoreFileInfo {
 
     // Pre-download compatibility inspection flags (populated from archive file tree)
     bool structureChecked = false;
+    StoreFileCompat compatibility = StoreFileCompat::Unknown;
     bool hasRomfs = false;
     bool hasExefs = false;
     bool hasExefsPatches = false;
     bool hasCheats = false;
     bool hasArcropolis = false;
     bool hasPchtxt = false;
+    bool hasUnrealPak = false;
+    bool hasBareRomfs = false;
+    bool hasLooseUiIcons = false;
+    bool hasPcFiles = false;
     std::string compatibilitySummary;
 };
 

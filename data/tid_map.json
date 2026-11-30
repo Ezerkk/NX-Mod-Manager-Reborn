@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "updated": "2026-11-29",
   "source": "https://github.com/Ezerkk/NX-Mod-Manager-Reborn",
   "games": {
@@ -162,6 +162,46 @@
     "0100633007D48000": {
       "name": "Hollow Knight",
       "gamebananaId": 8609
+    },
+    "0100A250097F0000": {
+      "name": "Dragon Ball FighterZ",
+      "gamebananaId": 14036
+    },
+    "010078D000F88000": {
+      "name": "Dragon Ball Xenoverse 2",
+      "gamebananaId": 6611
+    },
+    "0100E65002BB8000": {
+      "name": "Stardew Valley",
+      "gamebananaId": 14794
+    },
+    "010063B012DC6000": {
+      "name": "Shin Megami Tensei V",
+      "gamebananaId": 14768
+    },
+    "010012101468C000": {
+      "name": "Metroid Prime Remastered",
+      "gamebananaId": 17936
+    },
+    "0100770008DD8000": {
+      "name": "Monster Hunter Generations Ultimate",
+      "gamebananaId": 17088
+    },
+    "0100FF500E34A000": {
+      "name": "Xenoblade Chronicles: Definitive Edition",
+      "gamebananaId": 8221
+    },
+    "01006000040C2000": {
+      "name": "Yoshi's Crafted World",
+      "gamebananaId": 7905
+    },
+    "01007300020FA000": {
+      "name": "Astral Chain",
+      "gamebananaId": 7629
+    },
+    "01006FE013472000": {
+      "name": "Mario Party Superstars",
+      "gamebananaId": 14332
     }
   }
 }

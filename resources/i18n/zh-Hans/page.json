@@ -390,8 +390,14 @@
     "noChangelog": "暂无更多记录",
     "viewAuthor": "查看作者",
     "noFiles": "未找到可下载文件",
-    "compatChecking": "正在检测压缩包结构...",
-    "compatUnknown": "未识别结构（下载后将自动检测）",
+    "compatChecking": "正在检测 Switch 兼容性...",
+    "compatUnknown": "未识别结构（安装时自动检测）",
+    "compatSwitchReady": "兼容 Switch",
+    "compatSwitchAuto": "兼容 Switch（自动适配）",
+    "compatIncompatible": "不兼容 Switch（无 romfs/exefs）",
+    "compatIncompatiblePc": "不兼容 Switch（PC 模组）",
+    "compatLooseUiIcons": "提示：散装 PNG 图标需在电脑端手动注入 menu.sarc",
+    "incompatibleDownloadWarn": "警告：该文件结构疑似不兼容 Nintendo Switch，安装大概率会失败。\n是否仍然下载？",
     "extracting": "正在解压 {}..."
   },
   "modList": {

@@ -19,16 +19,16 @@ struct DecodedImage {
     int height = 0;
 };
 
-/** @brief 将 JPEG 二进制数据解码为 RGBA 像素 */
-DecodedImage decodeJpeg(const uint8_t* data, size_t size);
+/** @brief 将 JPEG 二进制数据解码为 RGBA 像素（超过 maxW/maxH 时自动等比缩放，避免爆显存/scratchPool） */
+DecodedImage decodeJpeg(const uint8_t* data, size_t size, int maxW = 512, int maxH = 360);
 
 /** @brief 将 PNG 二进制数据解码为 RGBA 像素 */
-DecodedImage decodePng(const uint8_t* data, size_t size);
+DecodedImage decodePng(const uint8_t* data, size_t size, int maxW = 512, int maxH = 360);
 
 /** @brief 将 WebP 二进制数据解码为 RGBA 像素 */
-DecodedImage decodeWebp(const uint8_t* data, size_t size);
+DecodedImage decodeWebp(const uint8_t* data, size_t size, int maxW = 512, int maxH = 360);
 
 /** @brief 自动检测图片格式（WebP/JPEG/PNG）并解码为 RGBA 像素 */
-DecodedImage decodeAuto(const uint8_t* data, size_t size);
+DecodedImage decodeAuto(const uint8_t* data, size_t size, int maxW = 512, int maxH = 360);
 
 } // namespace imageDecoder

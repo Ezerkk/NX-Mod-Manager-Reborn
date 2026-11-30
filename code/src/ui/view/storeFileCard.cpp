@@ -16,15 +16,37 @@ void StoreFileCard::setFile(const api::mod::StoreFileInfo& file, bool selected) 
     m_size->setText(file.fileSize > 0 ? format::fileSize(file.fileSize) : "");
 
     std::string meta;
-    if (!file.compatibilitySummary.empty()) {
-        meta = file.compatibilitySummary;
-    } else if (file.isRawCheatTxt) {
-        meta = "[cheats]";
-        if (!file.buildId.empty()) meta += " Build ID: " + file.buildId;
-    } else if (file.structureChecked) {
-        meta = brls::getStr("page/storeModDetail/compatUnknown");
-    } else {
+    if (file.isRawCheatTxt) {
+        meta = "[OK] " + brls::getStr("page/storeModDetail/compatSwitchReady") + " [cheats]";
+        if (!file.buildId.empty()) meta += " · BID: " + file.buildId;
+    } else if (!file.structureChecked) {
         meta = brls::getStr("page/storeModDetail/compatChecking");
+    } else {
+        switch (file.compatibility) {
+            case api::mod::StoreFileCompat::Compatible:
+                meta = "[OK] " + brls::getStr("page/storeModDetail/compatSwitchReady");
+                if (!file.compatibilitySummary.empty()) meta += " " + file.compatibilitySummary;
+                break;
+            case api::mod::StoreFileCompat::AutoAdapt:
+                meta = "[AUTO] " + brls::getStr("page/storeModDetail/compatSwitchAuto");
+                if (!file.compatibilitySummary.empty()) meta += " " + file.compatibilitySummary;
+                break;
+            case api::mod::StoreFileCompat::Incompatible:
+                meta = "[!] " + brls::getStr(file.hasPcFiles
+                    ? "page/storeModDetail/compatIncompatiblePc"
+                    : "page/storeModDetail/compatIncompatible");
+                break;
+            case api::mod::StoreFileCompat::Unknown:
+            default:
+                meta = !file.compatibilitySummary.empty()
+                    ? file.compatibilitySummary
+                    : brls::getStr("page/storeModDetail/compatUnknown");
+                break;
+        }
+    }
+
+    if (file.hasLooseUiIcons) {
+        meta += "\n" + brls::getStr("page/storeModDetail/compatLooseUiIcons");
     }
 
     if (!file.description.empty()) {

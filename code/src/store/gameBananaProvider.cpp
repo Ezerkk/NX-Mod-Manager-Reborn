@@ -234,78 +234,232 @@ http::Response downloadImageCapped(const std::string& url, size_t maxBytes, std:
     return resp;
 }
 
-/** @brief Inspect a GameBanana _aArchiveFileTree JSON object iteratively (no deep recursion) */
-void analyzeArchiveTree(yyjson_val* treeRoot, api::mod::StoreFileInfo& file) {
-    if (!treeRoot || (!yyjson_is_obj(treeRoot) && !yyjson_is_arr(treeRoot))) return;
-
-    std::vector<yyjson_val*> stack;
-    stack.push_back(treeRoot);
-    int visited = 0;
-    constexpr int MAX_NODES = 4000;
-
-    auto inspectToken = [&](const std::string& rawName) {
-        std::string low = toLowerCopy(rawName);
-        if (low == "romfs" || low == "romfslite" || low == "romfs.bin") {
-            file.hasRomfs = true;
-        } else if (low == "exefs") {
-            file.hasExefs = true;
-        } else if (low == "exefs_patches" || low == "nro_patches") {
-            file.hasExefsPatches = true;
-        } else if (low == "cheats") {
-            file.hasCheats = true;
-        } else if (low == "ultimate" || low == "arcropolis" || low == "fighter" || low == "ui_chara_db.prc") {
-            file.hasArcropolis = true;
-        } else if (low.size() >= 7 && low.compare(low.size() - 7, 7, ".pchtxt") == 0) {
-            file.hasPchtxt = true;
-        } else if (low.size() >= 4 && low.compare(low.size() - 4, 4, ".ips") == 0) {
-            file.hasExefsPatches = true;
-        }
+bool isExplicitNonSwitchGameName(const std::string& rawName) {
+    std::string low = toLowerCopy(rawName);
+    if (low.find("switch") != std::string::npos) return false;
+    static const char* kNonSwitch[] = {
+        "(pc)", "(ps4)", "(ps5)", "(ps3)", "(ps2)", "(psp)", "(vita)",
+        "(xbox)", "(wii u)", "(wiiu)", "(3ds)", "(wii)", "(gba)", "(ds)",
+        "(nds)", "(gamecube)", "(gc)", "(n64)", "(snes)", "(nes)",
+        "(mobile)", "(android)", "(ios)", "java edition", "wii u edition",
+        "3ds edition"
     };
+    for (const char* marker : kNonSwitch) {
+        if (low.find(marker) != std::string::npos) return true;
+    }
+    return false;
+}
+
+bool endsWithLow(const std::string& low, const char* suffix) {
+    size_t slen = std::strlen(suffix);
+    return low.size() >= slen && low.compare(low.size() - slen, slen, suffix) == 0;
+}
+
+bool isKnownUnrealSwitchTid(const std::string& rawTid) {
+    std::string up = rawTid;
+    std::transform(up.begin(), up.end(), up.begin(), [](unsigned char c) {
+        return static_cast<char>(std::toupper(c));
+    });
+    return up == "0100A250097F0000" || up == "010063B012DC6000" ||
+           up == "0100B870126CE000" || up == "010016300B000000" ||
+           up == "01006000040C2000" || up == "01008C901A438000";
+}
+
+bool isSmashUltimateTid(const std::string& rawTid) {
+    std::string up = rawTid;
+    std::transform(up.begin(), up.end(), up.begin(), [](unsigned char c) {
+        return static_cast<char>(std::toupper(c));
+    });
+    return up == "01006A800016E000";
+}
+
+bool isSwitchAssetExtLow(const std::string& lowPath) {
+    auto dot = lowPath.rfind('.');
+    if (dot == std::string::npos) return false;
+    std::string ext = lowPath.substr(dot);
+    static const char* kExts[] = {
+        ".szs", ".bars", ".bfres", ".bntx", ".byaml", ".byml", ".sarc", ".zs",
+        ".bfstm", ".bfwav", ".bfsar", ".bfgrp", ".bwav", ".pack", ".bcsv",
+        ".msbt", ".trpak", ".gfpak", ".cpk", ".bflyt", ".bflan", ".bflim",
+        ".ptcl", ".bgenv", ".kcl", ".bdat", ".arc", ".awb", ".acb", ".bnsh",
+        ".nus3audio", ".prc", ".lzs", ".usm", ".narc", ".sbfres", ".bgyml",
+        ".ainb", ".asb", ".rstbl", ".zstd", ".nutexb", ".numdlb", ".numshb"
+    };
+    for (const char* e : kExts) {
+        if (ext == e) return true;
+    }
+    return false;
+}
+
+bool isKnownBareRomfsSegment(const std::string& segLow) {
+    static const char* kDirs[] = {
+        "driver", "kart", "course", "audio", "ui", "racecommon", "mapobj",
+        "actor", "model", "pack", "map", "event", "sound", "shader", "banc",
+        "mals", "rsdb", "system", "layout", "effect", "stage", "objectdata",
+        "stagedata", "localizeddata", "layoutdata", "sounddata", "systemdata",
+        "bcsv", "message", "eventflow", "arc", "world", "pokemon",
+        "streamingassets", "chr", "menu", "stream", "cpk", "chara", "battle"
+    };
+    for (const char* d : kDirs) {
+        if (segLow == d) return true;
+    }
+    return false;
+}
+
+/** @brief Analyze flattened archive file paths from GameBanana Core API before download */
+void analyzeFlattenedFileList(yyjson_val* rootVal, api::mod::StoreFileInfo& file) {
+    if (!rootVal) return;
+
+    std::vector<std::string> paths;
+    std::vector<yyjson_val*> stack;
+    stack.push_back(rootVal);
+    constexpr int MAX_NODES = 6000;
+    int visited = 0;
 
     while (!stack.empty() && visited < MAX_NODES) {
         yyjson_val* cur = stack.back();
         stack.pop_back();
         visited++;
-
-        if (yyjson_is_obj(cur)) {
+        if (yyjson_is_str(cur)) {
+            const char* s = yyjson_get_str(cur);
+            if (s && *s) paths.emplace_back(s);
+        } else if (yyjson_is_arr(cur)) {
+            size_t idx, max;
+            yyjson_val* item;
+            yyjson_arr_foreach(cur, idx, max, item) {
+                stack.push_back(item);
+            }
+        } else if (yyjson_is_obj(cur)) {
             size_t idx, max;
             yyjson_val* k;
             yyjson_val* v;
             yyjson_obj_foreach(cur, idx, max, k, v) {
                 const char* ks = yyjson_get_str(k);
-                if (ks) inspectToken(ks);
-                if (yyjson_is_str(v)) {
-                    const char* vs = yyjson_get_str(v);
-                    if (vs) inspectToken(vs);
-                } else if (yyjson_is_obj(v) || yyjson_is_arr(v)) {
-                    stack.push_back(v);
-                }
-            }
-        } else if (yyjson_is_arr(cur)) {
-            size_t idx, max;
-            yyjson_val* item;
-            yyjson_arr_foreach(cur, idx, max, item) {
-                if (yyjson_is_str(item)) {
-                    const char* vs = yyjson_get_str(item);
-                    if (vs) inspectToken(vs);
-                } else if (yyjson_is_obj(item) || yyjson_is_arr(item)) {
-                    stack.push_back(item);
-                }
+                if (ks && *ks) paths.emplace_back(ks);
+                stack.push_back(v);
             }
         }
     }
+
+    if (paths.empty()) {
+        file.compatibility = api::mod::StoreFileCompat::Unknown;
+        file.structureChecked = true;
+        return;
+    }
+
+    bool hasExplicitUltimateMods = false;
+    bool hasMenuSarc = false;
+    bool hasLoosePngIcons = false;
+    bool isSmash = isSmashUltimateTid(file.gameTidHint);
+    bool isUnrealTid = isKnownUnrealSwitchTid(file.gameTidHint);
+
+    for (const std::string& raw : paths) {
+        std::string low = toLowerCopy(raw);
+        for (char& c : low) if (c == '\\') c = '/';
+
+        // Skip macOS metadata entries
+        if (low.find("__macosx/") != std::string::npos || low.find("/.ds_store") != std::string::npos) continue;
+
+        // Check PC / non-Switch executables or loaders
+        if (endsWithLow(low, ".exe") || endsWithLow(low, ".dll") ||
+            endsWithLow(low, ".msi") || endsWithLow(low, ".bat") ||
+            endsWithLow(low, ".asi") || endsWithLow(low, ".vpk") ||
+            endsWithLow(low, ".wua") || endsWithLow(low, ".cia") ||
+            endsWithLow(low, ".3dsx") ||
+            low.find("bepinex/") != std::string::npos ||
+            low.find("melonloader/") != std::string::npos ||
+            low.find("reframework/") != std::string::npos ||
+            low.find("windowsnoeditor") != std::string::npos) {
+            file.hasPcFiles = true;
+            continue;
+        }
+
+        if (low.find("ultimate/mods/") != std::string::npos) {
+            file.hasArcropolis = true;
+            hasExplicitUltimateMods = true;
+        }
+        if (low.find("content/paks/") != std::string::npos &&
+            (endsWithLow(low, ".pak") || endsWithLow(low, ".ucas") || endsWithLow(low, ".utoc"))) {
+            file.hasUnrealPak = true;
+        }
+        if (endsWithLow(low, ".pak") && (isUnrealTid || low.find("-switch") != std::string::npos)) {
+            file.hasUnrealPak = true;
+        }
+        if (endsWithLow(low, ".pchtxt")) file.hasPchtxt = true;
+        if (endsWithLow(low, ".ips")) file.hasExefsPatches = true;
+        if (low.find("menu.sarc") != std::string::npos || low.find("common.sarc") != std::string::npos) {
+            hasMenuSarc = true;
+        }
+        if (endsWithLow(low, ".png")) {
+            if (low.find("tc_chara") != std::string::npos ||
+                low.find("tc_mapchara") != std::string::npos ||
+                low.find("tc_edchara") != std::string::npos ||
+                low.find("tc_kp_") != std::string::npos ||
+                low.find("/icons/") != std::string::npos ||
+                low.rfind("icons/", 0) == 0 ||
+                low.find("ui textures/") != std::string::npos ||
+                low.find("ui/cmn/") != std::string::npos) {
+                hasLoosePngIcons = true;
+            }
+        }
+
+        // Split path segments to check canonical Atmosphere / Switch roots
+        bool hasKnownDirSeg = false;
+        size_t pos = 0;
+        while (pos < low.size()) {
+            size_t next = low.find('/', pos);
+            std::string seg = (next == std::string::npos) ? low.substr(pos) : low.substr(pos, next - pos);
+            bool isDirSeg = (next != std::string::npos);
+            pos = (next == std::string::npos) ? low.size() : next + 1;
+
+            if (seg == "romfs" || seg == "romfslite" || seg == "romfs.bin") file.hasRomfs = true;
+            else if (seg == "exefs") file.hasExefs = true;
+            else if (seg == "exefs_patches" || seg == "nro_patches") file.hasExefsPatches = true;
+            else if (seg == "cheats") file.hasCheats = true;
+            else if (isSmash && (seg == "fighter" || seg == "stage" || seg == "sound" ||
+                                 seg == "effect" || seg == "camera" || seg == "config.json" ||
+                                 seg == "info.toml" || seg == "ui_chara_db.prc")) {
+                file.hasArcropolis = true;
+            } else if (isDirSeg && isKnownBareRomfsSegment(seg)) {
+                hasKnownDirSeg = true;
+            }
+        }
+
+        if (hasKnownDirSeg && isSwitchAssetExtLow(low)) {
+            file.hasBareRomfs = true;
+        }
+    }
+
+    file.hasLooseUiIcons = hasLoosePngIcons && !hasMenuSarc;
+
+    bool isDirectSwitch = file.hasRomfs || file.hasExefs || file.hasExefsPatches ||
+                          file.hasCheats || file.hasPchtxt || hasExplicitUltimateMods;
+    bool isAutoAdapt = !file.hasPcFiles && (file.hasArcropolis || file.hasUnrealPak || file.hasBareRomfs);
 
     std::string summary;
     auto addTag = [&](const char* tag) {
         if (!summary.empty()) summary += " ";
         summary += tag;
     };
-    if (file.hasRomfs) addTag("[romfs]");
-    if (file.hasExefs) addTag("[exefs]");
-    if (file.hasExefsPatches) addTag("[patches]");
-    if (file.hasPchtxt) addTag("[pchtxt->IPS]");
-    if (file.hasCheats) addTag("[cheats]");
-    if (file.hasArcropolis) addTag("[ARCropolis]");
+
+    if (isDirectSwitch) {
+        file.compatibility = api::mod::StoreFileCompat::Compatible;
+        if (file.hasRomfs) addTag("[romfs]");
+        if (file.hasExefs) addTag("[exefs]");
+        if (file.hasExefsPatches) addTag("[patches]");
+        if (file.hasPchtxt) addTag("[pchtxt->IPS]");
+        if (file.hasCheats) addTag("[cheats]");
+        if (hasExplicitUltimateMods) addTag("[ARCropolis]");
+    } else if (isAutoAdapt) {
+        file.compatibility = api::mod::StoreFileCompat::AutoAdapt;
+        if (file.hasArcropolis) addTag("[ARCropolis]");
+        if (file.hasUnrealPak) addTag("[UE4 .pak]");
+        if (file.hasBareRomfs) addTag("[romfs auto]");
+    } else {
+        file.compatibility = api::mod::StoreFileCompat::Incompatible;
+        if (file.hasPcFiles) addTag("[PC]");
+    }
+
     file.compatibilitySummary = std::move(summary);
     file.structureChecked = true;
 }
@@ -334,22 +488,24 @@ int GameBananaProvider::searchGameBananaIdByName(const std::string& englishName,
         yyjson_val* root = yyjson_doc_get_root(doc);
         yyjson_val* records = root ? yyjson_obj_get(root, "_aRecords") : nullptr;
         if (records && yyjson_is_arr(records)) {
-            int firstId = 0;
+            int firstAllowedId = 0;
             size_t idx, max;
             yyjson_val* rec;
             yyjson_arr_foreach(records, idx, max, rec) {
                 int id = static_cast<int>(jsonInt64(rec, "_idRow", 0));
                 if (id <= 0) continue;
-                if (firstId == 0) firstId = id;
+                std::string rawName = jsonStr(rec, "_sName");
+                if (isExplicitNonSwitchGameName(rawName)) continue;
+                if (firstAllowedId == 0) firstAllowedId = id;
                 if (preferSwitch) {
-                    std::string name = toLowerCopy(jsonStr(rec, "_sName"));
+                    std::string name = toLowerCopy(rawName);
                     if (name.find("switch") != std::string::npos) {
                         foundId = id;
                         break;
                     }
                 }
             }
-            if (foundId == 0) foundId = firstId;
+            if (foundId == 0) foundId = firstAllowedId;
         }
 
         yyjson_doc_free(doc);
@@ -818,6 +974,7 @@ api::mod::ModDetailResult GameBananaProvider::fetchModDetail(const StoreModDetai
             info.fileId = fId > 0 ? std::to_string(fId) : "";
             info.fileName = jsonStr(f, "_sFile");
             info.downloadUrl = jsonStr(f, "_sDownloadUrl");
+            info.gameTidHint = request.gameTid;
             info.fileSize = jsonInt64(f, "_nFilesize", 0);
             info.checksum = jsonStr(f, "_sMd5Checksum");
             info.dateAdded = unixToIsoUtc(jsonInt64(f, "_tsDateAdded", 0));
@@ -857,33 +1014,34 @@ api::mod::ModDetailResult GameBananaProvider::fetchModDetail(const StoreModDetai
 bool GameBananaProvider::inspectFileStructure(api::mod::StoreFileInfo& file, std::stop_token token) {
     if (file.fileId.empty() || token.stop_requested()) return false;
 
-    auto resp = gbGet(std::string(GB_API_BASE) + "/File/" + file.fileId, token);
-    if (token.stop_requested() || !api::utils::isOk(resp)) {
+    // Live-verified GameBanana Core API endpoint returning the archive's flattened file paths
+    std::string url = "https://api.gamebanana.com/Core/Item/Data?itemtype=File&itemid=" +
+                      file.fileId + "&fields=aFlattenedFileList()";
+    auto resp = gbGet(url, token);
+    if (token.stop_requested() || !api::utils::isOk(resp) || resp.body.empty()) {
+        file.compatibility = api::mod::StoreFileCompat::Unknown;
         file.structureChecked = true;
         return false;
     }
 
     yyjson_doc* doc = yyjson_read(reinterpret_cast<const char*>(resp.body.data()), resp.body.size(), 0);
     if (!doc) {
+        file.compatibility = api::mod::StoreFileCompat::Unknown;
         file.structureChecked = true;
         return false;
     }
 
     yyjson_val* root = yyjson_doc_get_root(doc);
-    yyjson_val* tree = root ? yyjson_obj_get(root, "_aArchiveFileTree") : nullptr;
-    if (!tree && root) {
-        yyjson_val* meta = yyjson_obj_get(root, "_aMetadata");
-        if (meta) tree = yyjson_obj_get(meta, "_aArchiveFileTree");
-    }
-
-    if (tree) {
-        analyzeArchiveTree(tree, file);
+    if (root && yyjson_is_arr(root)) {
+        analyzeFlattenedFileList(root, file);
     } else {
+        file.compatibility = api::mod::StoreFileCompat::Unknown;
         file.structureChecked = true;
     }
 
     yyjson_doc_free(doc);
-    return file.hasRomfs || file.hasExefs || file.hasExefsPatches || file.hasCheats || file.hasArcropolis || file.hasPchtxt;
+    return file.compatibility == api::mod::StoreFileCompat::Compatible ||
+           file.compatibility == api::mod::StoreFileCompat::AutoAdapt;
 }
 
 api::mod::ScreenshotResult GameBananaProvider::fetchScreenshot(const std::string& imageUrl, std::stop_token token) {

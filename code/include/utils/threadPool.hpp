@@ -30,6 +30,7 @@
 #include <thread>
 #include <stop_token>
 #include <vector>
+#include <switch.h>
 
 /** @brief RAII 可等待任务句柄，析构时自动等待任务完成 */
 struct WaitableTask {
@@ -77,9 +78,13 @@ private:
 /** @brief 固定工作线程数量的通用线程池 */
 class ThreadPool {
 public:
-    /** @brief 获取全局线程池实例 */
+    /** @brief 获取全局线程池实例（Applet 模式 3 线程、Full-RAM 模式 4 线程，防止 BSD Socket 和内存耗尽） */
     static ThreadPool& instance() {
-        static ThreadPool pool(6);
+        static ThreadPool pool([] {
+            AppletType at = appletGetAppletType();
+            bool fullRam = (at == AppletType_Application || at == AppletType_SystemApplication);
+            return fullRam ? 4 : 3;
+        }());
         return pool;
     }
 

@@ -85,6 +85,7 @@ private:
 
     // 电池百分比状态
     brls::Time m_lastBatteryUpdateUs = 0; // 上次刷新电池百分比的时间点
+    int m_lastBatteryLevel = -1;          // 上次显示的电池百分比
 
     // FPS 状态
     brls::Time m_lastFpsUpdateUs = 0; // 上次刷新 FPS 文本的时间点

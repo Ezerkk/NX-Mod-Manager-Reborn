@@ -265,7 +265,8 @@ void GlobalHeader::updateTimeStatus(brls::Time now) {
 
     auto timeNow = std::chrono::system_clock::now();
     auto inTime = std::chrono::system_clock::to_time_t(timeNow);
-    auto tm = *std::localtime(&inTime);
+    std::tm tm{};
+    localtime_r(&inTime, &tm);
     std::stringstream stream;
     stream << std::put_time(&tm, "%H:%M");
 
@@ -282,6 +283,8 @@ void GlobalHeader::updateBatteryStatus(brls::Time now) {
     if (!platform->canShowBatteryLevel()) return;
 
     int level = platform->getBatteryLevel();
+    if (level == m_lastBatteryLevel) return;
+    m_lastBatteryLevel = level;
     m_batteryPercentLabel->setText(std::to_string(level) + "%");
 }
 

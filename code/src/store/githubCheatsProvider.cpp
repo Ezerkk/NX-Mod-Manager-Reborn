@@ -683,6 +683,7 @@ api::mod::ModDetailResult GitHubCheatsProvider::fetchModDetail(
         file.isRawCheatTxt = true;
         file.buildId = parsed.buildId;
         file.structureChecked = true;
+        file.compatibility = api::mod::StoreFileCompat::Compatible;
         file.hasCheats = true;
         file.compatibilitySummary = "[cheats] Build ID: " + parsed.buildId;
         d.files.push_back(std::move(file));
@@ -776,6 +777,7 @@ api::mod::ModDetailResult GitHubCheatsProvider::fetchModDetail(
     file.isRawCheatTxt = true;
     file.buildId = parsed.buildId;
     file.structureChecked = true;
+    file.compatibility = api::mod::StoreFileCompat::Compatible;
     file.hasCheats = true;
     file.compatibilitySummary = "[cheats] Build ID: " + parsed.buildId;
     d.files.push_back(std::move(file));
@@ -786,6 +788,7 @@ api::mod::ModDetailResult GitHubCheatsProvider::fetchModDetail(
 
 bool GitHubCheatsProvider::inspectFileStructure(api::mod::StoreFileInfo& file, std::stop_token) {
     file.structureChecked = true;
+    file.compatibility = api::mod::StoreFileCompat::Compatible;
     file.hasCheats = true;
     if (file.compatibilitySummary.empty()) {
         file.compatibilitySummary = "[cheats] Build ID: " + file.buildId;

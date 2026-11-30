@@ -292,7 +292,7 @@ void StoreGameList::submitNextIcon() {
                 if (appId != 0) {
                     auto meta = gameNacp::getGameNACP(appId);
                     if (!meta.icon.empty()) {
-                        image = imageDecoder::decodeAuto(meta.icon.data(), meta.icon.size());
+                        image = imageDecoder::decodeAuto(meta.icon.data(), meta.icon.size(), 256, 256);
                     }
                 }
             }
@@ -300,7 +300,7 @@ void StoreGameList::submitNextIcon() {
 
             if (image.pixels.empty()) {
                 auto data = StoreGameIconCache::readIcon(tid);
-                if (!data.empty()) image = imageDecoder::decodeAuto(data.data(), data.size());
+                if (!data.empty()) image = imageDecoder::decodeAuto(data.data(), data.size(), 256, 256);
             }
             if (token.stop_requested()) return;
 
@@ -398,7 +398,7 @@ void StoreGameList::submitIconDownload(std::string tid) {
         imageDecoder::DecodedImage image;
         if (success) {
             StoreGameIconCache::writeIcon(tid, result.data);
-            image = imageDecoder::decodeAuto(result.data.data(), result.data.size());
+            image = imageDecoder::decodeAuto(result.data.data(), result.data.size(), 256, 256);
             success = image.width > 0 && image.height > 0 && !image.pixels.empty();
         }
         if (token.stop_requested()) return;

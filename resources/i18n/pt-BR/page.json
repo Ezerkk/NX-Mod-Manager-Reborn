@@ -379,8 +379,14 @@
     "noChangelog": "Nenhuma novidade disponível",
     "viewAuthor": "Ver Autor",
     "noFiles": "Nenhum arquivo para download encontrado",
-    "compatChecking": "Verificando estrutura do arquivo...",
-    "compatUnknown": "Estrutura não verificada (valide ao instalar)",
+    "compatChecking": "Verificando compatibilidade com Switch...",
+    "compatUnknown": "Estrutura não verificada (validada ao instalar)",
+    "compatSwitchReady": "Compatível com Switch",
+    "compatSwitchAuto": "Compatível (auto-ajuste Switch)",
+    "compatIncompatible": "Incompatível com Switch (sem romfs/exefs)",
+    "compatIncompatiblePc": "Incompatível com Switch (mod de PC)",
+    "compatLooseUiIcons": "Nota: ícones PNG soltos exigem injeção em menu.sarc no PC",
+    "incompatibleDownloadWarn": "ATENÇÃO: A estrutura deste arquivo parece incompatível com Nintendo Switch e provavelmente não instalará.\nDeseja baixar mesmo assim?",
     "extracting": "Extraindo {}..."
   },
   "modList": {

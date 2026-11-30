@@ -390,8 +390,14 @@
     "noChangelog": "変更履歴はありません",
     "viewAuthor": "著者を表示",
     "noFiles": "ダウンロード可能なファイルがありません",
-    "compatChecking": "アーカイブ構造を確認中...",
-    "compatUnknown": "構造未確認（ダウンロード後に検証されます）",
+    "compatChecking": "Switch互換性を確認中...",
+    "compatUnknown": "構造未確認（インストール時に検証）",
+    "compatSwitchReady": "Switch対応",
+    "compatSwitchAuto": "Switch対応（自動変換）",
+    "compatIncompatible": "Switch非対応（romfs/exefsなし）",
+    "compatIncompatiblePc": "Switch非対応（PC用MOD）",
+    "compatLooseUiIcons": "注: PNGアイコンはPCでmenu.sarcへ手動適用が必要です",
+    "incompatibleDownloadWarn": "警告: このファイルはNintendo Switch非対応の構造のため、インストールに失敗する可能性が高いです。\nそれでもダウンロードしますか？",
     "extracting": "{} を展開中..."
   },
   "modList": {

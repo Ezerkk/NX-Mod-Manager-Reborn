@@ -12,15 +12,39 @@ namespace {
 constexpr const char* atmospherePath = "/atmosphere";
 constexpr const char* contentsPath = "/atmosphere/contents";
 
-// IPS 文件后缀检查不依赖 filesystem，便于在主机侧单独测试路径策略。
+// IPS 文件后缀检查不依赖 filesystem，便于在主机侧单独测试路径策略（大小写不敏感）。
 bool endsWith(const std::string& value, const std::string& suffix) {
-    return value.size() >= suffix.size() && value.compare(value.size() - suffix.size(), suffix.size(), suffix) == 0;
+    if (value.size() < suffix.size()) return false;
+    size_t offset = value.size() - suffix.size();
+    for (size_t i = 0; i < suffix.size(); ++i) {
+        char a = value[offset + i];
+        char b = suffix[i];
+        if (a >= 'A' && a <= 'Z') a = static_cast<char>(a - 'A' + 'a');
+        if (b >= 'A' && b <= 'Z') b = static_cast<char>(b - 'A' + 'a');
+        if (a != b) return false;
+    }
+    return true;
 }
 
-// 只匹配完整路径段，避免把 romfs_backup 或 my_nro_patches 误识别为根目录。
+char asciiLower(char c) {
+    return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+}
+
+// Case-insensitive search for a lowercase needle (mods often ship "RomFS/" or "ExeFS/").
+size_t findIgnoreCase(const std::string& haystack, const std::string& needle, size_t from) {
+    if (needle.empty() || haystack.size() < needle.size()) return std::string::npos;
+    for (size_t i = from; i + needle.size() <= haystack.size(); ++i) {
+        size_t j = 0;
+        while (j < needle.size() && asciiLower(haystack[i + j]) == needle[j]) ++j;
+        if (j == needle.size()) return i;
+    }
+    return std::string::npos;
+}
+
+// 只匹配完整路径段（大小写不敏感），避免把 romfs_backup 或 my_nro_patches 误识别为根目录。
 bool findPathSegment(const std::string& path, const std::string& segment, size_t& pos) {
     size_t searchPos = 0;
-    while ((searchPos = path.find(segment, searchPos)) != std::string::npos) {
+    while ((searchPos = findIgnoreCase(path, segment, searchPos)) != std::string::npos) {
         bool leftOk = searchPos == 0 || path[searchPos - 1] == '/';
         size_t end = searchPos + segment.size();
         bool rightOk = end == path.size() || path[end] == '/';
@@ -31,6 +55,15 @@ bool findPathSegment(const std::string& path, const std::string& segment, size_t
         searchPos = end;
     }
     return false;
+}
+
+// Returns path.substr(pos) with its first segment (the matched keyword) lowercased.
+std::string canonicalTail(const std::string& path, size_t pos) {
+    std::string tail = path.substr(pos);
+    size_t end = tail.find('/');
+    if (end == std::string::npos) end = tail.size();
+    for (size_t i = 0; i < end; ++i) tail[i] = asciiLower(tail[i]);
+    return tail;
 }
 
 // contents 可以省略 Title ID，也可以在关键词前提供 16 位十六进制 Title ID。
@@ -76,7 +109,7 @@ public:
     std::string buildTargetPath(const std::string& path, size_t pos, const std::string& gameTid) const override {
         std::string sourceTid = extractTidBeforeKeyword(path, pos);
         const std::string& targetTid = sourceTid.empty() ? gameTid : sourceTid;
-        return std::string(contentsPath) + "/" + targetTid + "/" + path.substr(pos);
+        return std::string(contentsPath) + "/" + targetTid + "/" + canonicalTail(path, pos);
     }
 
     void appendTargetDirs(const std::string& path, size_t pos, const std::string& gameTid, std::vector<std::string>& dirs) const override {
@@ -84,7 +117,7 @@ public:
         const std::string& targetTid = sourceTid.empty() ? gameTid : sourceTid;
         std::string root = std::string(contentsPath) + "/" + targetTid;
         appendUnique(dirs, root);
-        appendUnique(dirs, root + "/" + path.substr(pos));
+        appendUnique(dirs, root + "/" + canonicalTail(path, pos));
     }
 
     bool collectsManagedTargetsFromDirs() const override {
@@ -124,7 +157,7 @@ public:
     }
 
     std::string buildTargetPath(const std::string& path, size_t pos, const std::string&) const override {
-        return std::string(atmospherePath) + "/" + path.substr(pos);
+        return std::string(atmospherePath) + "/" + canonicalTail(path, pos);
     }
 
     void appendTargetDirs(const std::string& path, size_t pos, const std::string&, std::vector<std::string>& dirs) const override {
@@ -139,7 +172,7 @@ public:
             if (!patchSet.empty()) appendUnique(dirs, root + "/" + patchSet);
             return;
         }
-        appendUnique(dirs, std::string(atmospherePath) + "/" + path.substr(pos));
+        appendUnique(dirs, std::string(atmospherePath) + "/" + canonicalTail(path, pos));
     }
 
     bool collectsManagedTargetsFromDirs() const override {
@@ -169,7 +202,7 @@ public:
     // Match "ultimate/mods/<ModFolder>/..." (for Super Smash Bros. Ultimate ARCropolis mods)
     bool findKeywordPos(const std::string& path, size_t& pos) const override {
         size_t searchPos = 0;
-        while ((searchPos = path.find("ultimate/mods", searchPos)) != std::string::npos) {
+        while ((searchPos = findIgnoreCase(path, "ultimate/mods", searchPos)) != std::string::npos) {
             bool leftOk = searchPos == 0 || path[searchPos - 1] == '/';
             size_t end = searchPos + 13; // strlen("ultimate/mods")
             bool rightOk = end == path.size() || path[end] == '/';
@@ -191,14 +224,14 @@ public:
     }
 
     std::string buildTargetPath(const std::string& path, size_t pos, const std::string&) const override {
-        return "/" + path.substr(pos);
+        return "/ultimate/mods" + path.substr(pos + 13);
     }
 
     void appendTargetDirs(const std::string& path, size_t pos, const std::string&, std::vector<std::string>& dirs) const override {
         appendUnique(dirs, "/ultimate");
         appendUnique(dirs, "/ultimate/mods");
 
-        std::string full = "/" + path.substr(pos);
+        std::string full = "/ultimate/mods" + path.substr(pos + 13);
         if (full.size() <= 14) return; // "/ultimate/mods"
 
         // Append every intermediate segment in parent-before-child order

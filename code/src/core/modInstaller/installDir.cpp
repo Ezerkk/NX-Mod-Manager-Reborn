@@ -5,6 +5,7 @@
 #include "core/modInstaller/installDir.hpp"
 #include "core/modInstaller/utils.hpp"
 #include "core/modInstaller/specialRules.hpp"
+#include "utils/archiveExtractor.hpp"
 #include "utils/fsHelper.hpp"
 #include "utils/crc32.hpp"
 #include "utils/format.hpp"
@@ -12,6 +13,7 @@
 #include <borealis/core/i18n.hpp>
 #include "common/config.hpp"
 #include <algorithm>
+#include <unordered_set>
 
 namespace ModInstaller {
 
@@ -120,8 +122,32 @@ InstallResult installFromDir(const ModInfo& mod, const GameInfo& game, ModGameTy
         return result;
     }
 
-    // 校验
+    // 校验（若未找到标准目录或同模组内多变体路径冲突，自动尝试 Switch 结构适配后再扫描）
+    auto hasInternalCollision = [&]() {
+        std::unordered_set<std::string> seen;
+        for (const auto& f : scan.files) {
+            if (f.targetPath.empty()) continue;
+            std::string low = f.targetPath;
+            std::transform(low.begin(), low.end(), low.begin(), [](unsigned char c) {
+                return static_cast<char>(std::tolower(c));
+            });
+            if (!seen.insert(std::move(low)).second) return true;
+        }
+        return false;
+    };
+
     int totalFiles = static_cast<int>(scan.files.size());
+    if (totalFiles == 0 || hasInternalCollision()) {
+        if (archiveExtractor::normalizeExtractedModDir(mod.path, tid, mod.dirName)) {
+            scan = scanDirMod(mod.path, tid, true, progressCb, token);
+            if (!scan.success) {
+                result.errorFile = scan.errorPath;
+                result.errorMsg = scan.errorMsg;
+                return result;
+            }
+            totalFiles = static_cast<int>(scan.files.size());
+        }
+    }
     if (totalFiles == 0) {
         result.errorFile = mod.path;
         result.errorMsg = brls::getStr("other/installer/invalidModStructure");

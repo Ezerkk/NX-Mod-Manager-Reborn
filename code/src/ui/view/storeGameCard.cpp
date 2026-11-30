@@ -64,6 +64,8 @@ void StoreGameCard::setGame(const std::string& name, const std::string& modCount
 
 void StoreGameCard::setIcon(int iconId) {
     if (iconId <= 0) return;
+    if (m_iconId == iconId) return;
+    if (m_iconId > 0) resetIcon();
     m_iconId = iconId;
     m_icon->innerSetImage(iconId);
 }
