@@ -314,13 +314,6 @@ CollectResult collectDiagnosticBundle(const std::string& extraContext) {
     CollectResult res;
     res.exportDir = config::logExportDir;
 
-    // Record collection start and flush active session log first
-    {
-        std::lock_guard<std::mutex> lock(g_logMutex);
-        writeLineLocked("INFO", "LogExport", "Collecting diagnostic bundle to " + res.exportDir);
-        if (g_logFile) std::fflush(g_logFile);
-    }
-
     if (!fs::ensureDir(config::logExportDir)) {
         res.error = "Failed to create export directory: " + res.exportDir;
         error("LogExport", res.error);
@@ -332,8 +325,25 @@ CollectResult collectDiagnosticBundle(const std::string& extraContext) {
 
     std::vector<std::string> exportedFiles;
 
-    // 1. Copy active session.log
-    if (fs::fileExists(config::sessionLogPath) && copyFileStream(config::sessionLogPath, exportBase + "session.log")) {
+    // 1. Flush and temporarily close active session.log so Switch Horizon OS releases
+    //    its exclusive write lock on sdmc:, allowing both copy and tail-read to succeed.
+    bool copiedCurrentSession = false;
+    std::string currentSessionTail = "(file empty or not found)\n";
+    {
+        std::lock_guard<std::mutex> lock(g_logMutex);
+        writeLineLocked("INFO", "LogExport", "Collecting diagnostic bundle to " + res.exportDir);
+        if (g_logFile) {
+            std::fflush(g_logFile);
+            std::fclose(g_logFile);
+            g_logFile = nullptr;
+        }
+        if (fs::fileExists(config::sessionLogPath)) {
+            copiedCurrentSession = copyFileStream(config::sessionLogPath, exportBase + "session.log");
+            currentSessionTail = readTailLines(config::sessionLogPath, TAIL_LINES_IN_REPORT);
+        }
+        g_logFile = std::fopen(config::sessionLogPath, "ab");
+    }
+    if (copiedCurrentSession) {
         exportedFiles.push_back("session.log");
     }
 
@@ -400,7 +410,7 @@ CollectResult collectDiagnosticBundle(const std::string& extraContext) {
     report += "\n==========================================================\n";
     report += "  CURRENT SESSION LOG (last " + std::to_string(TAIL_LINES_IN_REPORT) + " lines)\n";
     report += "==========================================================\n";
-    report += readTailLines(config::sessionLogPath, TAIL_LINES_IN_REPORT);
+    report += currentSessionTail;
 
     std::string reportPath = exportBase + "diagnostic_report.txt";
     if (fs::writeFile(reportPath, report.data(), report.size()) != 0) {

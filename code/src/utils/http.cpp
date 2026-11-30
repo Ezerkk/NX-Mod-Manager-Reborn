@@ -17,7 +17,9 @@
 
 namespace http {
 
-// ── 连接复用 ──────────────────────────────────────────
+// ── 连接复用（堆管理 CURL* 连接池，彻底避免 Switch pthread 退出时 thread_local 析构未执行引发的悬空指针崩溃）──
+
+static constexpr size_t MAX_IDLE_CURL_HANDLES = 4;
 
 static CURLSH* g_share = nullptr;
 static std::mutex g_shareMutex[CURL_LOCK_DATA_LAST];
@@ -30,21 +32,13 @@ static void shareUnlock(CURL* /*handle*/, curl_lock_data data, void* /*userptr*/
     g_shareMutex[data].unlock();
 }
 
-struct ThreadCurl {
-    CURL* handle = nullptr;     // 当前线程复用的 easy handle
-    bool registered = false;    // 是否已加入全局 slot 列表
-    ~ThreadCurl();
-};
-
 static std::mutex g_httpMutex;
 static std::condition_variable g_activeCv;
-static std::vector<ThreadCurl*> g_curlSlots;
+static std::vector<CURL*> g_idleHandles;
 static int g_activeRequests = 0;
 static bool g_initialized = false;
 static bool g_suspended = false;
 static std::atomic<bool> g_abortAll{false};
-static std::atomic<bool> g_httpAlive{false};
-static thread_local ThreadCurl tl_curl;
 
 /** @brief 创建 libcurl share handle，仅安全共享 DNS 缓存（不跨线程共享 SSL session，避免长时间运行 TLS 会话过期竞态崩溃） */
 static void createShare() {
@@ -65,66 +59,57 @@ static void cleanupShare() {
     g_share = nullptr;
 }
 
-/** @brief 记录当前线程的 curl slot，便于 suspend()/cleanup() 统一清理 */
-static void registerCurlSlotLocked(ThreadCurl* slot) {
-    if (slot->registered) return;
-    g_curlSlots.push_back(slot);
-    slot->registered = true;
-}
-
-/** @brief 移除当前线程的 curl slot 注册记录 */
-static void unregisterCurlSlotLocked(ThreadCurl* slot) {
-    if (!slot->registered) return;
-
-    for (auto it = g_curlSlots.begin(); it != g_curlSlots.end(); ++it) {
-        if (*it == slot) {
-            g_curlSlots.erase(it);
-            break;
-        }
+/** @brief 清理空闲连接池中的所有 CURL* handle（必须在 cleanupShare() 之前调用） */
+static void cleanupIdleHandlesLocked() {
+    for (CURL* h : g_idleHandles) {
+        if (h) curl_easy_cleanup(h);
     }
-    slot->registered = false;
+    g_idleHandles.clear();
 }
 
-/** @brief 清理某个线程持有的 curl easy handle */
-static void cleanupCurlSlot(ThreadCurl* slot) {
-    if (!slot || !slot->handle) return;
-    curl_easy_cleanup(slot->handle);
-    slot->handle = nullptr;
-}
-
-ThreadCurl::~ThreadCurl() {
-    // Avoid static destruction order crash after http::cleanup() has already freed all slots
-    if (!g_httpAlive.load(std::memory_order_acquire)) return;
-    std::lock_guard lock(g_httpMutex);
-    if (!g_httpAlive.load(std::memory_order_acquire)) return;
-    cleanupCurlSlot(this);
-    unregisterCurlSlotLocked(this);
-}
-
-/** @brief RAII guard tracking in-flight HTTP requests so suspend()/cleanup() wait safely */
+/** @brief RAII guard tracking in-flight HTTP requests and borrowing/returning heap-owned CURL handles */
 struct ActiveRequestGuard {
     CURL* handle = nullptr;
 
     ActiveRequestGuard() {
-        std::lock_guard lock(g_httpMutex);
-        if (g_suspended || !g_initialized) return;
-        ++g_activeRequests;
-        registerCurlSlotLocked(&tl_curl);
-        if (!tl_curl.handle) {
-            tl_curl.handle = curl_easy_init();
+        {
+            std::lock_guard lock(g_httpMutex);
+            if (g_suspended || !g_initialized) return;
+            ++g_activeRequests;
+            if (!g_idleHandles.empty()) {
+                handle = g_idleHandles.back();
+                g_idleHandles.pop_back();
+            }
         }
-        handle = tl_curl.handle;
         if (!handle) {
-            --g_activeRequests;
-            if (g_activeRequests == 0) g_activeCv.notify_all();
+            handle = curl_easy_init();
+            if (!handle) {
+                std::lock_guard lock(g_httpMutex);
+                --g_activeRequests;
+                if (g_activeRequests == 0) g_activeCv.notify_all();
+            }
         }
     }
 
     ~ActiveRequestGuard() {
         if (!handle) return;
-        std::lock_guard lock(g_httpMutex);
-        --g_activeRequests;
-        if (g_activeRequests == 0) g_activeCv.notify_all();
+        // Clear options (including CURLOPT_SHARE and per-request pointers) while keeping live connections reusable
+        curl_easy_reset(handle);
+
+        CURL* toDestroy = nullptr;
+        {
+            std::lock_guard lock(g_httpMutex);
+            if (!g_suspended && g_initialized && g_idleHandles.size() < MAX_IDLE_CURL_HANDLES) {
+                g_idleHandles.push_back(handle);
+            } else {
+                toDestroy = handle;
+            }
+            --g_activeRequests;
+            if (g_activeRequests == 0) g_activeCv.notify_all();
+        }
+        if (toDestroy) {
+            curl_easy_cleanup(toDestroy);
+        }
     }
 
     ActiveRequestGuard(const ActiveRequestGuard&) = delete;
@@ -157,7 +142,6 @@ void init() {
     g_abortAll.store(false, std::memory_order_relaxed);
     g_initialized = true;
     g_suspended = false;
-    g_httpAlive.store(true, std::memory_order_release);
     createShare();
 }
 
@@ -174,15 +158,10 @@ void cleanup() {
             g_suspended = true;
             g_activeCv.wait(lock, [] { return g_activeRequests == 0; });
 
-            // Always clean all easy handles BEFORE cleaning the shared DNS/SSL handle
-            for (auto* slot : g_curlSlots) {
-                cleanupCurlSlot(slot);
-                if (slot) slot->registered = false;
-            }
-            g_curlSlots.clear();
+            // Always clean all easy handles BEFORE cleaning the shared DNS handle
+            cleanupIdleHandlesLocked();
             cleanupShare();
             g_initialized = false;
-            g_httpAlive.store(false, std::memory_order_release);
             doGlobalCleanup = true;
         }
     }
@@ -196,10 +175,8 @@ void suspend() {
     g_suspended = true;
     g_activeCv.wait(lock, [] { return g_activeRequests == 0; });
 
-    // easy handle 必须先于 share 清理，因为 handle 上挂着 CURLOPT_SHARE。
-    for (auto* slot : g_curlSlots) {
-        cleanupCurlSlot(slot);
-    }
+    // easy handle 必须先于 share 清理，因为 handle 上可能曾挂载 CURLOPT_SHARE。
+    cleanupIdleHandlesLocked();
     cleanupShare();
 }
 
