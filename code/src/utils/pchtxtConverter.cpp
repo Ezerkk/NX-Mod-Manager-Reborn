@@ -201,7 +201,18 @@ PchtxtConverter::Result PchtxtConverter::convert(const void* data, size_t size) 
         return result;
     }
 
-    std::istringstream stream(std::string(static_cast<const char*>(data), size));
+    const char* rawData = static_cast<const char*>(data);
+    size_t rawSize = size;
+    // Strip UTF-8 BOM if present
+    if (rawSize >= 3 &&
+        static_cast<unsigned char>(rawData[0]) == 0xEF &&
+        static_cast<unsigned char>(rawData[1]) == 0xBB &&
+        static_cast<unsigned char>(rawData[2]) == 0xBF) {
+        rawData += 3;
+        rawSize -= 3;
+    }
+
+    std::istringstream stream(std::string(rawData, rawSize));
     std::string line;
     int lineNum = 0;
 
@@ -211,22 +222,20 @@ PchtxtConverter::Result PchtxtConverter::convert(const void* data, size_t size) 
         return true;
     };
 
-    if (!readLine()) {
-        result.errorMsg = brls::getStr("other/pchtxt/emptyData");
-        return result;
-    }
-    ++lineNum;
-
-    if (line[0] == '@' && (line[1] == 'b' || line[1] == 'B' ||
-        line[1] == 'l' || line[1] == 'L')) {
-        if (!readLine()) {
-            result.errorMsg = brls::getStr("other/pchtxt/missingNsobid");
-            return result;
-        }
+    // Scan past leading blank lines, comments (# / //), and @b/@l metadata until @nsobid-
+    while (readLine()) {
         ++lineNum;
+        if (line.empty() || line[0] == '#' || line[0] == '/') continue;
+        if (line[0] == '@' && (line[1] == 'b' || line[1] == 'B' ||
+            line[1] == 'l' || line[1] == 'L')) {
+            continue;
+        }
+        result.nsobid = parseNsobid(line.c_str());
+        if (!result.nsobid.empty()) break;
+        // Stop on first non-comment, non-@nsobid directive/line
+        break;
     }
 
-    result.nsobid = parseNsobid(line.c_str());
     if (result.nsobid.empty()) {
         result.errorMsg = brls::getStr("other/pchtxt/missingNsobid");
         return result;

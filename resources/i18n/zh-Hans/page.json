@@ -212,7 +212,7 @@
     "creditsMaintainer": "分支维护者",
     "creditsMaintainerDesc": "Ezerkk — 本分支创建与维护者（github.com/Ezerkk/NX-Mod-Manager-Reborn）。\n负责 GameBanana 与 GitHub 金手指商店集成、libarchive 解压管线与新固件适配。",
     "creditsOriginal": "原作者与参考项目",
-    "creditsOriginalDesc": "· TOM-BadEN — NX-Mod-Manager 原作者（界面框架、本地 LayeredFS 管理、CRC32 冲突检测、pchtxt 转 IPS、MTP/FTP）\n· PoloNX — SimpleModDownloader 作者（GameBanana 公开 API 接入参考与结构校验流程）\n· nadrino — SimpleModManager 作者（模组目录组织参考）\n· 开源组件：borealis、libhaze、ftpsrv、yyjson、libarchive、libcurl、miniz、libnxtc。",
+    "creditsOriginalDesc": "· TOM-BadEN — NX-Mod-Manager 原作者（界面框架、本地 LayeredFS 管理、CRC32 冲突检测、pchtxt 转 IPS、MTP/FTP）\n· PoloNX — SimpleModDownloader 作者（GameBanana 公开 API 接入参考与结构校验流程）\n· nadrino — SimpleModManager 作者（模组目录组织参考）\n· cucholix 与社区（NX-IPS-romfs-compilation，MIT 协议）— Switch 画质 IPS/RomFS 模组合集（致谢 ECLIPSE00074、MasaGratoR、theboy181、Fl4sh_、StevensND、Hazerou、KeatonTheBot 等）\n· theboy181（switch-ptchtxt-mods）— Switch 帧率与分辨率 .pchtxt 补丁合集\n· 开源组件：borealis、libhaze、ftpsrv、yyjson、libarchive、libcurl、miniz、libnxtc。",
     "creditsLicense": "开源许可",
     "creditsLicenseDesc": "本项目遵循 GNU General Public License v2.0 (GPL-2.0) 开源协议，永久保留原作者版权与致谢。",
     "qrForkGithub": "本分支 (Ezerkk)",
@@ -290,9 +290,11 @@
     "filterNotInstalled": "未安装游戏",
     "filterNotInstalledDesc": "只显示 Switch 本地未安装的游戏",
     "sourceTitle": "商店数据源",
-    "sourceDesc": "切换在线模组 (GameBanana) 或金手指 (GitHub)",
+    "sourceDesc": "切换 GameBanana、Switch 画质模组 (cucholix)、Switch 补丁 (theboy181) 或金手指",
     "sourceAction": "来源: {}",
     "sourceGameBanana": "Mods (GameBanana)",
+    "sourceCucholix": "Switch 画质 (cucholix)",
+    "sourceTheBoy181": "Switch 补丁 (theboy181)",
     "sourceGitHubCheats": "Cheats (GitHub)"
   },
   "storeModList": {

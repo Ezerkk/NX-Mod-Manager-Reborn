@@ -19,10 +19,14 @@ O **NX Mod Manager Reborn** é um fork mantido por **Ezerkk** focado em restaura
 
 - **Loja de Mods via GameBanana (`GameBananaProvider`)**:
   - Consulta direta à API pública v11 do GameBanana — custo zero de hospedagem.
+  - Filtro **"Apenas compatíveis com Switch"** com verificação em lote da árvore interna dos arquivos.
   - Resolução de Title ID (TID) → GameBanana ID via `data/tid_map.json` remoto (com cache local no SD) e fallback automático pelo título em inglês via `libnx` (`ns`).
   - Categorias, ordenação, busca, paginação, descrição, prévias de imagens com proteção de RAM (inclusive em Applet Mode) e inspeção prévia da árvore de arquivos (`romfs`, `exefs`, `exefs_patches`, `cheats`, ARCropolis).
+- **Mods Gráficos & Patches de Switch via GitHub (`GitHubSwitchModsProvider`)**:
+  - **Gráficos Switch (`cucholix/NX-IPS-romfs-compilation`, MIT)**: mais de 220 jogos de Nintendo Switch com mods gráficos IPS/RomFS (resolução, sombras, draw distance, filtragem anisotrópica) criados pela comunidade (`cucholix`, `ECLIPSE00074`, `MasaGratoR`, `theboy181`, `Fl4sh_`, `StevensND`, `Hazerou`, `KeatonTheBot`), incluindo suporte a arquivos `.rar` multi-parte e `.pchtxt`.
+  - **Patches Switch (`theboy181/switch-ptchtxt-mods`)**: patches `.pchtxt` de 60/120 FPS, resolução, ultrawide e ajustes visuais por versão do jogo, convertidos automaticamente para IPS32 ao instalar.
 - **Loja de Cheats via GitHub (`GitHubCheatsProvider`)**:
-  - Seletor direto na aba de Loja para alternar entre **Mods (GameBanana)** e **Cheats (GitHub)**.
+  - Seletor direto na aba de Loja (`Y` ou menu `X`) para alternar entre **Mods (GameBanana)**, **Gráficos Switch (cucholix)**, **Patches Switch (theboy181)** e **Cheats (GitHub)**.
   - Busca cheats por Title ID / Build ID diretamente de repositórios comunitários públicos no GitHub (como `HamletDuFromage/switch-cheats-db`).
 - **Extração universal de arquivos (`libarchive`)**:
   - Download em streaming direto para o cartão SD (sem carregar arquivos grandes na RAM) com suporte a cancelamento e sanitização de nomes FAT32.
@@ -42,6 +46,8 @@ Este fork só existe graças ao trabalho incrível da comunidade open-source de 
 | **Projeto Base** | [**TOM-BadEN**](https://github.com/TOM-BadEN) | [NX-Mod-Manager](https://github.com/TOM-BadEN/NX-Mod-Manager) — Interface Borealis/deko3d, gerenciador LayeredFS local, CRC32, conversor `pchtxt`→IPS, MTP/FTP |
 | **Referência GameBanana** | [**PoloNX**](https://github.com/PoloNX) | [SimpleModDownloader](https://github.com/PoloNX/SimpleModDownloader) — Referência de endpoints da API pública do GameBanana, validação de estrutura e fluxo de extração |
 | **Inspiração de Estrutura** | [**nadrino**](https://github.com/nadrino) | [SimpleModManager](https://github.com/nadrino/SimpleModManager) — Referência de organização de diretórios de mods no Switch |
+| **Fonte Gráficos Switch (MIT)** | [**cucholix**](https://github.com/cucholix) & comunidade | [NX-IPS-romfs-compilation](https://github.com/cucholix/NX-IPS-romfs-compilation) — Compilação de mods gráficos IPS/RomFS para Switch (créditos a **ECLIPSE00074**, **MasaGratoR**, **theboy181**, **Fl4sh_**, **StevensND**, **Hazerou**, **KeatonTheBot** e colaboradores) |
+| **Fonte Patches Switch** | [**theboy181**](https://github.com/theboy181) | [switch-ptchtxt-mods](https://github.com/theboy181/switch-ptchtxt-mods) — Patches `.pchtxt` de FPS, resolução e gráficos para Nintendo Switch |
 
 ### Bibliotecas de Terceiros
 

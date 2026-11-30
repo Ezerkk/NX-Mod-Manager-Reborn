@@ -48,6 +48,12 @@ namespace config {
     constexpr const char* githubReleasesApiUrl   = "https://api.github.com/repos/Ezerkk/NX-Mod-Manager-Reborn/releases";
     constexpr const char* cheatsDbRepo           = "HamletDuFromage/switch-cheats-db";
     constexpr const char* cheatsDbBranch         = "master";
+    constexpr const char* cucholixRepo           = "cucholix/NX-IPS-romfs-compilation";
+    constexpr const char* cucholixBranch         = "main";
+    constexpr const char* cucholixGithubUrl      = "https://github.com/cucholix/NX-IPS-romfs-compilation";
+    constexpr const char* theboy181Repo          = "theboy181/switch-ptchtxt-mods";
+    constexpr const char* theboy181Branch        = "main";
+    constexpr const char* theboy181GithubUrl     = "https://github.com/theboy181/switch-ptchtxt-mods";
 
     // ── 文件类型 ──
 

@@ -21,6 +21,8 @@
 /** @brief Identifier for built-in store providers */
 enum class StoreProviderId {
     GameBanana,
+    CucholixMods,
+    TheBoy181Mods,
     GitHubCheats,
     Stub,
 };

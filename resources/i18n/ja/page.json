@@ -212,7 +212,7 @@
     "creditsMaintainer": "フォーク保守者",
     "creditsMaintainerDesc": "Ezerkk — フォーク作成・保守（github.com/Ezerkk/NX-Mod-Manager-Reborn）。",
     "creditsOriginal": "オリジナル作者と参考プロジェクト",
-    "creditsOriginalDesc": "· TOM-BadEN — NX-Mod-Manager 原作者（UI・LayeredFS管理・CRC32検出・pchtxt→IPS変換・MTP/FTP）\n· PoloNX — SimpleModDownloader 作者（GameBanana 公開 API 連携・構造検査の参考）\n· nadrino — SimpleModManager 作者（MOD ディレクトリ構成の参考）\n· OSS: borealis, libhaze, ftpsrv, yyjson, libarchive, libcurl, miniz, libnxtc.",
+    "creditsOriginalDesc": "· TOM-BadEN — NX-Mod-Manager 原作者（UI・LayeredFS管理・CRC32検出・pchtxt→IPS変換・MTP/FTP）\n· PoloNX — SimpleModDownloader 作者（GameBanana 公開 API 連携・構造検査の参考）\n· nadrino — SimpleModManager 作者（MOD ディレクトリ構成の参考）\n· cucholix & コミュニティ（NX-IPS-romfs-compilation・MIT）— Switch 向けグラフィックス IPS/RomFS MOD（ECLIPSE00074, MasaGratoR, theboy181, Fl4sh_, StevensND, Hazerou, KeatonTheBot 他）\n· theboy181（switch-ptchtxt-mods）— Switch 向け FPS・解像度 .pchtxt パッチ\n· OSS: borealis, libhaze, ftpsrv, yyjson, libarchive, libcurl, miniz, libnxtc.",
     "creditsLicense": "ライセンス",
     "creditsLicenseDesc": "GNU General Public License v2.0 (GPL-2.0) に基づくオープンソースソフトウェアです。",
     "qrForkGithub": "フォーク (Ezerkk)",
@@ -290,9 +290,11 @@
     "filterNotInstalled": "インストールされていないゲーム",
     "filterNotInstalledDesc": "この本体にインストールされていないゲームのみを表示する",
     "sourceTitle": "ストアソース",
-    "sourceDesc": "Mods (GameBanana) と Cheats (GitHub) を切り替えます",
+    "sourceDesc": "GameBanana・Switch Graphics (cucholix)・Switch Patches (theboy181)・Cheats を切り替えます",
     "sourceAction": "ソース: {}",
     "sourceGameBanana": "Mods (GameBanana)",
+    "sourceCucholix": "Switch Graphics (cucholix)",
+    "sourceTheBoy181": "Switch Patches (theboy181)",
     "sourceGitHubCheats": "Cheats (GitHub)"
   },
   "storeModList": {

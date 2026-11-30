@@ -169,7 +169,10 @@ void StoreGameList::setupFilterMenu() {
         for (const auto& prov : StoreProviderRegistry::instance().providers()) {
             auto provId = prov->id();
             auto& item = m_sourceMenu.addRadio(prov->displayName(), "");
-            item.setIcon(format::themedIconPath(provId == StoreProviderId::GitHubCheats ? "img/menu/cheats" : "img/menu/onlineFetch"));
+            const char* provIcon = "img/menu/onlineFetch";
+            if (provId == StoreProviderId::GitHubCheats) provIcon = "img/menu/cheats";
+            else if (provId == StoreProviderId::CucholixMods || provId == StoreProviderId::TheBoy181Mods) provIcon = "img/menu/type";
+            item.setIcon(format::themedIconPath(provIcon));
             item.setSelected([provId] { return StoreProviderRegistry::instance().activeProvider()->id() == provId; });
             item.onSelected([this, provId] {
                 if (StoreProviderRegistry::instance().activeProvider()->id() == provId) return;

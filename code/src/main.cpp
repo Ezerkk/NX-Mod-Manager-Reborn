@@ -12,6 +12,7 @@
 #include "core/frameQueue.hpp"
 #include "store/gameBananaProvider.hpp"
 #include "store/githubCheatsProvider.hpp"
+#include "store/githubSwitchModsProvider.hpp"
 #include "store/storeProviderRegistry.hpp"
 #include "ui/activity/shellActivity.hpp"
 #include "ui/page/home.hpp"
@@ -52,8 +53,10 @@ int main(int argc, char* argv[]) {
     // 初始化 HTTP 模块
     http::init();
 
-    // 注册在线商店提供者 (GameBanana Mods + GitHub Cheats)
+    // 注册在线商店提供者 (GameBanana + Switch Graphics/Patches + GitHub Cheats)
     StoreProviderRegistry::instance().registerProvider(std::make_shared<GameBananaProvider>());
+    StoreProviderRegistry::instance().registerProvider(std::make_shared<GitHubSwitchModsProvider>(StoreProviderId::CucholixMods));
+    StoreProviderRegistry::instance().registerProvider(std::make_shared<GitHubSwitchModsProvider>(StoreProviderId::TheBoy181Mods));
     StoreProviderRegistry::instance().registerProvider(std::make_shared<GitHubCheatsProvider>());
 
     // 初始化 NACP 服务

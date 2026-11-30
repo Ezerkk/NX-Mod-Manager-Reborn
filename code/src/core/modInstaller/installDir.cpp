@@ -82,7 +82,18 @@ DirScanResult scanDirMod(const std::string& modPath, const std::string& tid, boo
                     continue;
                 }
 
-                if (utils::endsWith(relPath, pchtxtExt)) {
+                auto endsWithPchtxt = [](const std::string& p) {
+                    if (p.size() < 7) return false;
+                    const char* suf = ".pchtxt";
+                    size_t off = p.size() - 7;
+                    for (size_t k = 0; k < 7; ++k) {
+                        char c = p[off + k];
+                        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+                        if (c != suf[k]) return false;
+                    }
+                    return true;
+                };
+                if (endsWithPchtxt(relPath)) {
                     result.files.push_back({std::move(fullPath), {}, e.fileSize});
                     int totalFiles = static_cast<int>(result.files.size());
                     if (progressCb && (totalFiles % 1000 == 0)) progressCb({false, 0, totalFiles, brls::getStr("other/installer/scanningFiles"), 0, 0});

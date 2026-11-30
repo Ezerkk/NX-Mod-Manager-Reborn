@@ -33,7 +33,10 @@ struct StoreFileInfo {
     std::string dateAdded;        // Upload timestamp (ISO 8601 or YYYY-MM-DD HH:MM:SS)
     std::string description;      // File-level description or notes
     bool isRawCheatTxt = false;   // True for direct Atmosphere cheat .txt files (GitHub Cheats)
+    bool isRawPchtxt = false;     // True for direct .pchtxt patch files (auto-converted to IPS on install)
+    bool isRawIps = false;        // True for direct .ips patch files (wrapped into exefs_patches/ on install)
     std::string buildId;          // Build ID for cheat .txt files (16 hex chars)
+    std::vector<std::string> multiPartUrls; // Ordered URLs for multi-volume archives (.part01.rar, .part02.rar, ...)
 
     // Pre-download compatibility inspection flags (populated from archive file tree)
     bool structureChecked = false;

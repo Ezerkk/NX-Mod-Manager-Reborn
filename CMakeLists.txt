@@ -36,7 +36,7 @@ include(${BOREALIS_LIBRARY}/cmake/toolchain.cmake)
 project(NX-Mod-Manager-Reborn)  # Fork project name (reflected in NACP & .nro)
 set(VERSION_MAJOR "1")                       # 主版本号
 set(VERSION_MINOR "0")                       # 次版本号
-set(VERSION_ALTER "4")                       # 修订版本号
+set(VERSION_ALTER "5")                       # 修订版本号
 set(VERSION_BUILD "0")                       # 构建号
 set(PROJECT_AUTHOR "Ezerkk")                 # 作者名 (显示在 Switch 主菜单 / hbmenu)
 set(PROJECT_ICON ${CMAKE_CURRENT_SOURCE_DIR}/resources/img/icon.jpg)  # Switch 图标 (256x256 JPG)
@@ -135,6 +135,7 @@ add_custom_target(${PROJECT_NAME}.nro DEPENDS ${PROJECT_NAME}
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_RESOURCES} ${CMAKE_BINARY_DIR}/resources
     COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/resources/data
     COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/data/tid_map.json ${CMAKE_BINARY_DIR}/resources/data/tid_map.json
+    COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/data/cucholix_tids.json ${CMAKE_BINARY_DIR}/resources/data/cucholix_tids.json
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/library/cpp-pinyin/res/dict/mandarin ${CMAKE_BINARY_DIR}/resources/dict/mandarin
     COMMAND ${CMAKE_COMMAND} -E remove_directory ${CMAKE_BINARY_DIR}/resources/font
     COMMAND ${NX_ELF2NRO_EXE} ${PROJECT_NAME}.elf ${PROJECT_NAME}.nro --icon=${PROJECT_ICON} --nacp=${PROJECT_NAME}.nacp --romfsdir=${CMAKE_BINARY_DIR}/resources

@@ -12,6 +12,7 @@
 #include <functional>
 #include <stop_token>
 #include <string>
+#include <vector>
 
 namespace archiveExtractor {
 
@@ -35,6 +36,15 @@ using ExtractProgressCallback = std::function<void(float percent, int extractedF
  */
 ExtractResult extractToDir(
     const std::string& archivePath,
+    const std::string& destDir,
+    ExtractProgressCallback progress = {},
+    std::stop_token token = {});
+
+/**
+ * @brief Extract a multi-volume archive (e.g. .part01.rar, .part02.rar, ...) into destDir
+ */
+ExtractResult extractMultiVolumeToDir(
+    const std::vector<std::string>& archivePaths,
     const std::string& destDir,
     ExtractProgressCallback progress = {},
     std::stop_token token = {});

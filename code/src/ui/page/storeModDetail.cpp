@@ -28,6 +28,7 @@
 #include <borealis/core/cache_helper.hpp>
 #include <borealis/core/i18n.hpp>
 #include <chrono>
+#include <cstdio>
 #include <yoga/Yoga.h>
 
 StoreModDetail::StoreModDetail(
@@ -697,11 +698,16 @@ void StoreModDetail::startDownload(bool updateMode) {
         std::string modDirName = textClean::sanitizeFat32Name(modName, 64, false, false);
         if (modDirName.empty()) modDirName = "mod_" + std::to_string(modId);
 
-        std::string ext = targetFile.isRawCheatTxt ? ".txt" : ".zip";
-        auto dot = targetFile.fileName.rfind('.');
-        if (dot != std::string::npos) {
-            ext = targetFile.fileName.substr(dot);
-            for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        std::string ext = targetFile.isRawCheatTxt ? ".txt"
+                        : targetFile.isRawPchtxt   ? ".pchtxt"
+                        : targetFile.isRawIps      ? ".ips"
+                                                   : ".zip";
+        if (!targetFile.isRawCheatTxt && !targetFile.isRawPchtxt && !targetFile.isRawIps && targetFile.multiPartUrls.size() <= 1) {
+            auto dot = targetFile.fileName.rfind('.');
+            if (dot != std::string::npos) {
+                ext = targetFile.fileName.substr(dot);
+                for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            }
         }
         std::string tempDir = std::string(config::modShopDir) + "temp/";
         fs::ensureDir(tempDir);
@@ -758,12 +764,52 @@ void StoreModDetail::startDownload(bool updateMode) {
             return true;
         };
 
+        std::vector<std::string> multiPartPaths;
+        api::ApiResult result;
         deviceControl::CpuBoost::enableFastLoad();
-        auto result = provider->downloadModFile(targetFile, tempPath, onProgress, token);
+        if (targetFile.multiPartUrls.size() > 1) {
+            size_t completedBytes = 0;
+            size_t grandTotal = expectedFileSize > 0 ? static_cast<size_t>(expectedFileSize) : 0;
+            result.success = true;
+            for (size_t i = 0; i < targetFile.multiPartUrls.size(); ++i) {
+                if (token.stop_requested()) {
+                    result.success = false;
+                    break;
+                }
+                char partSuffix[32];
+                std::snprintf(partSuffix, sizeof(partSuffix), ".part%02zu.rar", i + 1);
+                std::string partPath = tempDir + uniqueStem + partSuffix;
+                fs::deleteFile(partPath);
+                multiPartPaths.push_back(partPath);
+
+                api::mod::StoreFileInfo partFile = targetFile;
+                partFile.downloadUrl = targetFile.multiPartUrls[i];
+                partFile.multiPartUrls.clear();
+
+                auto partProgress = [&](size_t partTotal, size_t partNow) -> bool {
+                    size_t effTotal = grandTotal > 0 ? grandTotal : (completedBytes + partTotal);
+                    return onProgress(effTotal, completedBytes + partNow);
+                };
+                auto partRes = provider->downloadModFile(partFile, partPath, partProgress, token);
+                if (token.stop_requested() || !partRes.success) {
+                    result = std::move(partRes);
+                    break;
+                }
+                int64_t sz = fs::getFileSize(partPath);
+                if (sz > 0) completedBytes += static_cast<size_t>(sz);
+            }
+        } else {
+            result = provider->downloadModFile(targetFile, tempPath, onProgress, token);
+        }
         deviceControl::CpuBoost::disable();
+
+        auto cleanupMultiParts = [&] {
+            for (const auto& p : multiPartPaths) fs::deleteFile(p);
+        };
 
         if (token.stop_requested() || !result.success) {
             fs::deleteFile(tempPath);
+            cleanupMultiParts();
             fs::removeDirAll(extractDir);
             if (token.stop_requested()) return;
             brls::sync([error = std::move(result.error), token] {
@@ -794,12 +840,43 @@ void StoreModDetail::startDownload(bool updateMode) {
             }
             stagedPath = extractDir;
             isZip = false;
-        } else if (ext == ".zip" && archiveExtractor::isZipReadyForDirectInstall(tempPath, gameTid)) {
+        } else if (targetFile.isRawPchtxt) {
+            // Stage raw .pchtxt patch directly in extractDir (ModInstaller auto-converts to IPS32)
+            std::string pchName = textClean::sanitizeFat32Name(targetFile.fileName, 64, false, true);
+            if (pchName.empty() || pchName.size() < 7) pchName = "patch.pchtxt";
+            if (!fs::ensureDir(extractDir) || !fs::moveFile(tempPath, extractDir + "/" + pchName)) {
+                fs::deleteFile(tempPath);
+                fs::removeDirAll(extractDir);
+                brls::sync([token] {
+                    if (token.stop_requested()) return;
+                    CustomDialog::show(brls::getStr("other/installer/zipExtractFailed"), {{brls::getStr("page/storeModDetail/ok"), [] { CustomDialog::close(); }}});
+                });
+                return;
+            }
+            stagedPath = extractDir;
+            isZip = false;
+        } else if (targetFile.isRawIps) {
+            // Stage raw .ips patch into exefs_patches/<modDirName>/<file>.ips
+            std::string ipsName = textClean::sanitizeFat32Name(targetFile.fileName, 64, false, true);
+            if (ipsName.empty() || ipsName.size() < 4) ipsName = "patch.ips";
+            std::string ipsDir = extractDir + "/exefs_patches/" + modDirName;
+            if (!fs::ensureDir(ipsDir) || !fs::moveFile(tempPath, ipsDir + "/" + ipsName)) {
+                fs::deleteFile(tempPath);
+                fs::removeDirAll(extractDir);
+                brls::sync([token] {
+                    if (token.stop_requested()) return;
+                    CustomDialog::show(brls::getStr("other/installer/zipExtractFailed"), {{brls::getStr("page/storeModDetail/ok"), [] { CustomDialog::close(); }}});
+                });
+                return;
+            }
+            stagedPath = extractDir;
+            isZip = false;
+        } else if (multiPartPaths.empty() && ext == ".zip" && archiveExtractor::isZipReadyForDirectInstall(tempPath, gameTid)) {
             // Standard miniz-compatible ZIP with recognized mod layout: zero extra SD copy
             stagedPath = tempPath;
             isZip = true;
         } else {
-            // Universal streaming libarchive extraction (.rar, .7z, .tar.*, non-standard or non-ASCII .zip)
+            // Universal streaming libarchive extraction (.rar, multi-volume .rar, .7z, .tar.*, non-standard .zip)
             brls::sync([modName, token] {
                 if (token.stop_requested()) return;
                 ProgressDialog::setTitle(brls::getStr("page/storeModDetail/extracting", modName));
@@ -823,9 +900,12 @@ void StoreModDetail::startDownload(bool updateMode) {
             };
 
             deviceControl::CpuBoost::enableFastLoad();
-            auto extractRes = archiveExtractor::extractToDir(tempPath, extractDir, onExtractProgress, token);
+            auto extractRes = !multiPartPaths.empty()
+                ? archiveExtractor::extractMultiVolumeToDir(multiPartPaths, extractDir, onExtractProgress, token)
+                : archiveExtractor::extractToDir(tempPath, extractDir, onExtractProgress, token);
             deviceControl::CpuBoost::disable();
             fs::deleteFile(tempPath);
+            cleanupMultiParts();
 
             if (token.stop_requested() || extractRes.cancelled) {
                 fs::removeDirAll(extractDir);

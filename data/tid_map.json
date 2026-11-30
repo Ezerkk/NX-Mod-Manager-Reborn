@@ -1,6 +1,6 @@
 {
-  "version": 3,
-  "updated": "2026-11-29",
+  "version": 4,
+  "updated": "2026-11-30",
   "source": "https://github.com/Ezerkk/NX-Mod-Manager-Reborn",
   "games": {
     "0100F2C0115B6000": {
@@ -11,7 +11,7 @@
       "name": "The Legend of Zelda: Breath of the Wild",
       "gamebananaId": 6386
     },
-    "0100453019AA8000": {
+    "01008CF01BAAC000": {
       "name": "The Legend of Zelda: Echoes of Wisdom",
       "gamebananaId": 20511
     },

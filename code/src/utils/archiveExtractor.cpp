@@ -595,36 +595,68 @@ bool tryWrapBareSwitchRomfs(const std::string& extractDir, const std::string& ga
     return ok && inspectDirInstallability(extractDir, gameTid).hasInstallable;
 }
 
-} // namespace
+/**
+ * @brief If an extracted archive contains ONLY .pchtxt files nested inside an exefs/ wrapper
+ *        (e.g. "60fps/exefs/1.2.0.pchtxt" from switch-ptchtxt-mods) with no binary exefs/romfs
+ *        files, flatten the .pchtxt file(s) to extractDir root so ModInstaller converts them to
+ *        /atmosphere/exefs_patches/ without creating an empty /atmosphere/contents/<TID>/exefs dir.
+ */
+void flattenPurePchtxtDir(const std::string& extractDir, const std::string& gameTid) {
+    auto scan = inspectDirInstallability(extractDir, gameTid);
+    if (!scan.hasInstallable || scan.allRelFiles.empty()) return;
 
-ExtractResult extractToDir(
-    const std::string& archivePath,
+    std::vector<std::string> pchtxtRelPaths;
+    bool hasOtherInstallable = false;
+    bool hasNestedPchtxt = false;
+    for (const auto& rel : scan.allRelFiles) {
+        if (endsWithIgnoreCase(rel, ".pchtxt")) {
+            pchtxtRelPaths.push_back(rel);
+            if (rel.find('/') != std::string::npos) hasNestedPchtxt = true;
+        } else if (!ModInstaller::targets::buildTargetPath(rel, gameTid).empty()) {
+            hasOtherInstallable = true;
+        }
+    }
+
+    if (pchtxtRelPaths.empty() || hasOtherInstallable || !hasNestedPchtxt) return;
+
+    std::string stageDir = extractDir + "/.nxmm_stage_pch";
+    fs::removeDirAll(stageDir);
+    if (!fs::ensureDir(stageDir)) return;
+
+    int moved = 0;
+    for (const auto& rel : pchtxtRelPaths) {
+        auto slash = rel.rfind('/');
+        std::string baseName = (slash == std::string::npos) ? rel : rel.substr(slash + 1);
+        std::string dstName = baseName;
+        if (moved > 0 && fs::fileExists(stageDir + "/" + dstName)) {
+            dstName = std::to_string(moved) + "_" + baseName;
+        }
+        if (fs::moveFile(extractDir + "/" + rel, stageDir + "/" + dstName)) {
+            moved++;
+        }
+    }
+
+    if (moved == 0) {
+        fs::removeDirAll(stageDir);
+        return;
+    }
+
+    cleanupNonDotEntriesExcept(extractDir, ".nxmm_stage_pch");
+    auto stagedFiles = fs::listItems(stageDir);
+    for (const auto& e : stagedFiles) {
+        if (e.isFile) fs::moveFile(stageDir + "/" + e.name, extractDir + "/" + e.name);
+    }
+    fs::removeDirAll(stageDir);
+}
+
+ExtractResult extractOpenArchive(
+    struct archive* arc,
+    int64_t totalArchiveBytes,
     const std::string& destDir,
     ExtractProgressCallback progress,
     std::stop_token token) {
 
     ExtractResult result;
-
-    int64_t totalArchiveBytes = fs::getFileSize(archivePath);
-    if (totalArchiveBytes <= 0) {
-        result.error = brls::getStr("other/installer/zipOpenFailed");
-        return result;
-    }
-
-    ArchiveReadGuard guard;
-    if (!guard.ptr) {
-        result.error = brls::getStr("other/installer/memAllocFailed");
-        return result;
-    }
-
-    archive_read_support_filter_all(guard.ptr);
-    archive_read_support_format_all(guard.ptr);
-
-    if (archive_read_open_filename(guard.ptr, archivePath.c_str(), EXTRACT_CHUNK_BYTES) != ARCHIVE_OK) {
-        const char* errStr = archive_error_string(guard.ptr);
-        result.error = (errStr && *errStr) ? std::string(errStr) : brls::getStr("other/installer/zipOpenFailed");
-        return result;
-    }
 
     fs::removeDirAll(destDir);
     if (!fs::ensureDir(destDir)) {
@@ -642,10 +674,10 @@ ExtractResult extractToDir(
             return result;
         }
 
-        int rc = archive_read_next_header(guard.ptr, &entry);
+        int rc = archive_read_next_header(arc, &entry);
         if (rc == ARCHIVE_EOF) break;
         if (rc < ARCHIVE_WARN) {
-            const char* errStr = archive_error_string(guard.ptr);
+            const char* errStr = archive_error_string(arc);
             result.error = (errStr && *errStr) ? std::string(errStr) : brls::getStr("other/installer/zipExtractFailed");
             fs::removeDirAll(destDir);
             return result;
@@ -653,20 +685,20 @@ ExtractResult extractToDir(
 
         const char* rawPath = archive_entry_pathname(entry);
         if (!rawPath || !*rawPath) {
-            archive_read_data_skip(guard.ptr);
+            archive_read_data_skip(arc);
             continue;
         }
 
         if (archive_entry_symlink(entry) != nullptr || archive_entry_hardlink(entry) != nullptr) {
             // Skip symlinks and hardlinks for security
-            archive_read_data_skip(guard.ptr);
+            archive_read_data_skip(arc);
             continue;
         }
 
         mode_t entryType = archive_entry_filetype(entry);
         if (entryType != 0 && entryType != AE_IFREG && entryType != AE_IFDIR) {
             // Skip FIFOs, sockets, and device nodes
-            archive_read_data_skip(guard.ptr);
+            archive_read_data_skip(arc);
             continue;
         }
 
@@ -675,13 +707,13 @@ ExtractResult extractToDir(
 
         std::string safeRel;
         if (!textClean::sanitizeArchiveRelPath(rawPath, safeRel)) {
-            archive_read_data_skip(guard.ptr);
+            archive_read_data_skip(arc);
             continue;
         }
 
         std::string fullPath = destDir + "/" + safeRel;
         if (fullPath.size() >= static_cast<size_t>(FsPath::MAX_LEN - 4)) {
-            archive_read_data_skip(guard.ptr);
+            archive_read_data_skip(arc);
             continue;
         }
 
@@ -714,10 +746,10 @@ ExtractResult extractToDir(
                     break;
                 }
 
-                la_ssize_t nread = archive_read_data(guard.ptr, chunkBuf.data(), chunkBuf.size());
+                la_ssize_t nread = archive_read_data(arc, chunkBuf.data(), chunkBuf.size());
                 if (nread == 0) break;
                 if (nread < 0) {
-                    const char* errStr = archive_error_string(guard.ptr);
+                    const char* errStr = archive_error_string(arc);
                     result.error = (errStr && *errStr) ? std::string(errStr) : brls::getStr("other/installer/zipExtractFailed");
                     break;
                 }
@@ -737,7 +769,7 @@ ExtractResult extractToDir(
         result.extractedFiles++;
 
         if (progress) {
-            la_int64_t consumed = archive_filter_bytes(guard.ptr, -1);
+            la_int64_t consumed = archive_filter_bytes(arc, -1);
             float pct = totalArchiveBytes > 0
                 ? std::min(99.0f, static_cast<float>(consumed) * 100.0f / static_cast<float>(totalArchiveBytes))
                 : 0.0f;
@@ -756,6 +788,87 @@ ExtractResult extractToDir(
     if (progress) progress(100.0f, result.extractedFiles, "");
     result.success = true;
     return result;
+}
+
+} // namespace
+
+ExtractResult extractToDir(
+    const std::string& archivePath,
+    const std::string& destDir,
+    ExtractProgressCallback progress,
+    std::stop_token token) {
+
+    ExtractResult result;
+
+    int64_t totalArchiveBytes = fs::getFileSize(archivePath);
+    if (totalArchiveBytes <= 0) {
+        result.error = brls::getStr("other/installer/zipOpenFailed");
+        return result;
+    }
+
+    ArchiveReadGuard guard;
+    if (!guard.ptr) {
+        result.error = brls::getStr("other/installer/memAllocFailed");
+        return result;
+    }
+
+    archive_read_support_filter_all(guard.ptr);
+    archive_read_support_format_all(guard.ptr);
+
+    if (archive_read_open_filename(guard.ptr, archivePath.c_str(), EXTRACT_CHUNK_BYTES) != ARCHIVE_OK) {
+        const char* errStr = archive_error_string(guard.ptr);
+        result.error = (errStr && *errStr) ? std::string(errStr) : brls::getStr("other/installer/zipOpenFailed");
+        return result;
+    }
+
+    return extractOpenArchive(guard.ptr, totalArchiveBytes, destDir, std::move(progress), token);
+}
+
+ExtractResult extractMultiVolumeToDir(
+    const std::vector<std::string>& archivePaths,
+    const std::string& destDir,
+    ExtractProgressCallback progress,
+    std::stop_token token) {
+
+    ExtractResult result;
+    if (archivePaths.empty()) {
+        result.error = brls::getStr("other/installer/zipOpenFailed");
+        return result;
+    }
+    if (archivePaths.size() == 1) {
+        return extractToDir(archivePaths[0], destDir, std::move(progress), token);
+    }
+
+    int64_t totalArchiveBytes = 0;
+    std::vector<const char*> cPaths;
+    cPaths.reserve(archivePaths.size() + 1);
+    for (const auto& p : archivePaths) {
+        int64_t sz = fs::getFileSize(p);
+        if (sz <= 0) {
+            result.error = brls::getStr("other/installer/zipOpenFailed");
+            return result;
+        }
+        totalArchiveBytes += sz;
+        cPaths.push_back(p.c_str());
+    }
+    cPaths.push_back(nullptr);
+
+    ArchiveReadGuard guard;
+    if (!guard.ptr) {
+        result.error = brls::getStr("other/installer/memAllocFailed");
+        return result;
+    }
+
+    archive_read_support_filter_all(guard.ptr);
+    archive_read_support_format_all(guard.ptr);
+
+    if (archive_read_open_filenames(guard.ptr, cPaths.data(), EXTRACT_CHUNK_BYTES) != ARCHIVE_OK) {
+        const char* errStr = archive_error_string(guard.ptr);
+        result.error = (errStr && *errStr) ? std::string(errStr) : brls::getStr("other/installer/zipOpenFailed");
+        return result;
+    }
+
+    return extractOpenArchive(guard.ptr, totalArchiveBytes, destDir, std::move(progress), token);
 }
 
 bool isZipReadyForDirectInstall(const std::string& zipPath, const std::string& gameTid) {
@@ -793,6 +906,7 @@ bool normalizeExtractedModDir(
         if (initialScan.hasTargetCollision) {
             resolveMultiVariantCollisions(extractDir, upperTid);
         }
+        flattenPurePchtxtDir(extractDir, upperTid);
         return true;
     }
 
