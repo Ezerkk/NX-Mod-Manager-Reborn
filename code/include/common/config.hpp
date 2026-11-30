@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -55,7 +56,10 @@ namespace config {
     // ── 运行时状态 ──
 
     inline char s_nroPath[512] = {0};
+    inline std::atomic<bool> s_appExiting{false};
     inline void setNroPath(const char* path) { if (path) std::strncpy(s_nroPath, path, sizeof(s_nroPath) - 1); }
     inline const char* getNroPath() { return s_nroPath; }
+    inline bool isAppExiting() { return s_appExiting.load(std::memory_order_acquire); }
+    inline void setAppExiting(bool exiting) { s_appExiting.store(exiting, std::memory_order_release); }
 
 } // namespace config

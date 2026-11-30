@@ -73,7 +73,8 @@ StoreModDetail::~StoreModDetail() {
     m_screenshot1->clear();
     m_screenshot2->clear();
 
-    if (m_onReturn && m_detailLoaded) {
+    // Do not invoke parent callback during full app teardown (parent page may already be destroying)
+    if (m_onReturn && m_detailLoaded && !config::isAppExiting()) {
         auto& d = m_manager.getDetail();
         m_onReturn(d.likeCount, d.dislikeCount, d.downloadCount, d.downloaded);
     }

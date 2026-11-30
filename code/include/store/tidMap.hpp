@@ -41,13 +41,15 @@ public:
 private:
     TidMapCache() = default;
 
-    bool parseJsonLocked(const char* data, size_t size);
+    bool parseJsonLocked(const char* data, size_t size, int* outVersion = nullptr);
+    static int peekJsonVersion(const char* data, size_t size);
     void loadLocalFallbacksLocked();
     static std::string normalizeTid(const std::string& tid);
 
     mutable std::mutex m_mutex;
     bool m_localLoaded = false;
     bool m_remoteAttempted = false;
+    int m_loadedVersion = 0;
     std::unordered_map<std::string, TidMapEntry> m_entries;
     std::vector<std::string> m_order;
 };

@@ -93,12 +93,23 @@ public:
         }
     }
 
-    /** @brief Explicitly stop and join all worker threads (safe to call before static teardown) */
+    /** @brief Explicitly stop, discard unstarted queued jobs, and join all worker threads */
     void shutdown() {
+        std::vector<std::shared_ptr<std::promise<void>>> cancelledPromises;
         {
             std::lock_guard lock(m_mutex);
             if (m_shutdown) return;
             m_shutdown = true;
+            while (!m_queue.empty()) {
+                if (m_queue.front().promise) {
+                    cancelledPromises.push_back(std::move(m_queue.front().promise));
+                }
+                m_queue.pop();
+            }
+        }
+        // Fulfill any WaitableTask promises whose jobs never started, without executing dead callbacks
+        for (auto& p : cancelledPromises) {
+            p->set_value();
         }
         m_cv.notify_all();
         m_workers.clear(); // joins all std::jthread workers synchronously
@@ -124,7 +135,7 @@ public:
         {
             std::lock_guard lock(m_mutex);
             if (m_shutdown) return;
-            m_queue.push({std::move(task), token});
+            m_queue.push({std::move(task), token, nullptr});
         }
         m_cv.notify_one();
     }
@@ -141,10 +152,7 @@ public:
         {
             std::lock_guard lock(m_mutex);
             if (m_shutdown) { promise->set_value(); return WaitableTask(std::move(future)); }
-            m_queue.push({[task = std::move(task), promise](std::stop_token tk) {
-                task(tk);
-                promise->set_value();
-            }, token});
+            m_queue.push({std::move(task), token, promise});
         }
         m_cv.notify_one();
         return WaitableTask(std::move(future));
@@ -153,8 +161,9 @@ public:
 private:
     /** @brief 待执行的线程池任务 */
     struct Job {
-        std::function<void(std::stop_token)> task; // 待执行的任务函数
-        std::stop_token token;                     // 调用方传入的取消令牌
+        std::function<void(std::stop_token)> task;  // 待执行的任务函数
+        std::stop_token token;                      // 调用方传入的取消令牌
+        std::shared_ptr<std::promise<void>> promise; // WaitableTask 完成通知（可为空）
     };
 
     /** @brief worker 线程主循环：等待任务 → 取出 → 执行，直到池关闭 */
@@ -165,11 +174,12 @@ private:
                 std::unique_lock lock(m_mutex);
                 // 无任务时挂起，等待 submit 或 shutdown 唤醒
                 m_cv.wait(lock, [this] { return m_shutdown || !m_queue.empty(); });
-                if (m_shutdown && m_queue.empty()) return;
+                if (m_shutdown) return;
                 job = std::move(m_queue.front());
                 m_queue.pop();
             }
-            job.task(job.token);
+            if (job.task) job.task(job.token);
+            if (job.promise) job.promise->set_value();
         }
     }
 

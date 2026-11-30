@@ -401,6 +401,8 @@ void StoreModList::submitNextCard() {
     }
     if (modIdx == list.size()) {
         m_cardLoading = false;
+        // Ensure grid interaction is always unlocked once all cards are visible
+        m_grid->setInteractionLocked(false);
         return;
     }
 

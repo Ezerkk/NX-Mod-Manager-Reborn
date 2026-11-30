@@ -56,7 +56,6 @@ Audio::~Audio() {
         for (int i = 0; i < static_cast<int>(SoundEffect::MAX); i++) {
             if (m_sounds[i] != PLSR_PLAYER_INVALID_SOUND) plsrPlayerFree(m_sounds[i]);
         }
-        plsrBFSARClose(&m_bfsar);
         plsrPlayerExit();
     }
     s_instance = nullptr;

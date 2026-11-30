@@ -15,6 +15,7 @@
 #include "utils/fsHelper.hpp"
 #include "utils/gameNacp.hpp"
 #include "utils/http.hpp"
+#include "utils/textClean.hpp"
 #include "yyjson.h"
 
 #include <algorithm>
@@ -43,6 +44,12 @@ std::string toLowerCopy(const std::string& s) {
         return static_cast<char>(std::tolower(c));
     });
     return out;
+}
+
+std::string foldForSearch(const std::string& s) {
+    std::string ascii = textClean::sanitizeFat32Name(s, 0, true, false);
+    if (ascii.empty()) return toLowerCopy(s);
+    return toLowerCopy(ascii);
 }
 
 uint32_t fnv1a32(const std::string& s) {
@@ -333,7 +340,9 @@ api::game::GameListResult GitHubCheatsProvider::fetchGameList(
             item.gameTid = tid;
             item.gameName = !meta.name.empty() ? meta.name : (!nameEn.empty() ? nameEn : (mapped ? mapped->name : tid));
             item.modCount = 0;
-            item.isPending = false;
+            item.lastUpdate = "GitHub Cheats";
+            item.installed = true;
+            // Keep isPending = true so StoreGameList's icon loader loads NACP icons and renders cards normally
             allGames.push_back(std::move(item));
         }
     }
@@ -344,23 +353,25 @@ api::game::GameListResult GitHubCheatsProvider::fetchGameList(
             if (token.stop_requested()) return result;
             std::string tid = toUpperCopy(entry.tid);
             if (tid.empty() || !seenTids.insert(tid).second) continue;
-            if (filter == StoreGameFilter::NotInstalled && installedSet.count(tid)) continue;
+            bool isInstalled = installedSet.count(tid) > 0;
+            if (filter == StoreGameFilter::NotInstalled && isInstalled) continue;
 
             api::game::GameList item;
             item.gameTid = tid;
             item.gameName = entry.name;
             item.modCount = 0;
-            item.isPending = false;
+            item.lastUpdate = "GitHub Cheats";
+            item.installed = isInstalled;
             allGames.push_back(std::move(item));
         }
     }
 
-    // 3. Keyword filter
+    // 3. Accent-insensitive keyword filter
     if (!keyword.empty()) {
-        std::string kw = toLowerCopy(keyword);
+        std::string kw = foldForSearch(keyword);
         std::vector<api::game::GameList> filtered;
         for (auto& g : allGames) {
-            if (toLowerCopy(g.gameName).find(kw) != std::string::npos ||
+            if (foldForSearch(g.gameName).find(kw) != std::string::npos ||
                 toLowerCopy(g.gameTid).find(kw) != std::string::npos) {
                 filtered.push_back(std::move(g));
             }
@@ -521,7 +532,7 @@ api::mod::ModListResult GitHubCheatsProvider::fetchModList(
                 item.author = getRepo();
                 item.authorLink = "https://github.com/" + getRepo();
                 item.fileCrc32 = serialized.fingerprint;
-                item.isPending = false;
+                // Keep default isPending = true so StoreModList::showCard() unlocks RecyclingGrid interaction
                 allEntries.push_back(std::move(item));
             }
         }
@@ -574,7 +585,6 @@ api::mod::ModListResult GitHubCheatsProvider::fetchModList(
                         item.author = getRepo();
                         item.authorLink = "https://github.com/" + getRepo();
                         item.fileCrc32 = sha ? std::string(sha).substr(0, std::min<size_t>(12, std::strlen(sha))) : "";
-                        item.isPending = false;
                         allEntries.push_back(std::move(item));
                     }
                 }

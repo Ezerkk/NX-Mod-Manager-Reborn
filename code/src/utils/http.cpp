@@ -43,6 +43,7 @@ static int g_activeRequests = 0;
 static bool g_initialized = false;
 static bool g_suspended = false;
 static std::atomic<bool> g_abortAll{false};
+static std::atomic<bool> g_httpAlive{false};
 static thread_local ThreadCurl tl_curl;
 
 /** @brief 创建 libcurl share handle，用于安全共享 DNS / SSL session */
@@ -93,7 +94,10 @@ static void cleanupCurlSlot(ThreadCurl* slot) {
 }
 
 ThreadCurl::~ThreadCurl() {
+    // Avoid static destruction order crash after http::cleanup() has already freed all slots
+    if (!g_httpAlive.load(std::memory_order_acquire)) return;
     std::lock_guard lock(g_httpMutex);
+    if (!g_httpAlive.load(std::memory_order_acquire)) return;
     cleanupCurlSlot(this);
     unregisterCurlSlotLocked(this);
 }
@@ -154,6 +158,7 @@ void init() {
     g_abortAll.store(false, std::memory_order_relaxed);
     g_initialized = true;
     g_suspended = false;
+    g_httpAlive.store(true, std::memory_order_release);
     createShare();
 }
 
@@ -173,9 +178,12 @@ void cleanup() {
             // Always clean all easy handles BEFORE cleaning the shared DNS/SSL handle
             for (auto* slot : g_curlSlots) {
                 cleanupCurlSlot(slot);
+                if (slot) slot->registered = false;
             }
+            g_curlSlots.clear();
             cleanupShare();
             g_initialized = false;
+            g_httpAlive.store(false, std::memory_order_release);
             doGlobalCleanup = true;
         }
     }

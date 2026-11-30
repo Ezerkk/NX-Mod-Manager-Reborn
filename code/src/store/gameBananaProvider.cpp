@@ -11,6 +11,7 @@
 #include "utils/format.hpp"
 #include "utils/gameNacp.hpp"
 #include "utils/http.hpp"
+#include "utils/textClean.hpp"
 #include "yyjson.h"
 
 #include <algorithm>
@@ -34,6 +35,13 @@ std::string toLowerCopy(const std::string& s) {
         return static_cast<char>(std::tolower(c));
     });
     return out;
+}
+
+/** @brief Lowercase ASCII fold for accent-insensitive search (e.g. "pokemon" matches "Pokémon") */
+std::string foldForSearch(const std::string& s) {
+    std::string ascii = textClean::sanitizeFat32Name(s, 0, true, false);
+    if (ascii.empty()) return toLowerCopy(s);
+    return toLowerCopy(ascii);
 }
 
 std::string jsonStr(yyjson_val* obj, const char* key) {
@@ -187,7 +195,7 @@ std::string mapCategoryToModType(const std::string& catName) {
 std::string mapSortParam(const std::string& sort) {
     if (sort == "download") return "Generic_MostDownloaded";
     if (sort == "like") return "Generic_MostLiked";
-    return "Generic_LatestUpdated";
+    return "Generic_Newest";
 }
 
 http::Response gbGet(const std::string& url, std::stop_token token) {
@@ -351,6 +359,13 @@ int GameBananaProvider::searchGameBananaIdByName(const std::string& englishName,
     int gbId = tryQuery(std::string(GB_API_BASE) + "/Util/Game/NameMatch?_sName=" + escaped, true);
     if (gbId > 0 || token.stop_requested()) return gbId;
 
+    // Retry with ASCII-folded title (e.g. "Pokémon" -> "Pokemon")
+    std::string folded = textClean::sanitizeFat32Name(cleaned, 0, true, false);
+    if (!folded.empty() && folded != cleaned) {
+        gbId = tryQuery(std::string(GB_API_BASE) + "/Util/Game/NameMatch?_sName=" + http::escape(folded), true);
+        if (gbId > 0 || token.stop_requested()) return gbId;
+    }
+
     gbId = tryQuery(std::string(GB_API_BASE) + "/Util/Search/Results?_sModelName=Game&_sOrder=best_match&_sSearchString=" + escaped + "%20%28Switch%29", false);
     if (gbId > 0 || token.stop_requested()) return gbId;
 
@@ -493,12 +508,12 @@ api::game::GameListResult GameBananaProvider::fetchGameList(
         }
     }
 
-    // 3. Apply keyword filter
-    std::string lowerKw = toLowerCopy(keyword);
+    // 3. Apply accent-insensitive keyword filter
+    std::string lowerKw = foldForSearch(keyword);
     std::vector<api::game::GameList> filtered;
     for (auto& g : combined) {
         if (!lowerKw.empty()) {
-            if (toLowerCopy(g.gameName).find(lowerKw) == std::string::npos &&
+            if (foldForSearch(g.gameName).find(lowerKw) == std::string::npos &&
                 toLowerCopy(g.gameTid).find(lowerKw) == std::string::npos) {
                 continue;
             }
@@ -625,20 +640,23 @@ api::mod::ModListResult GameBananaProvider::fetchModList(const StoreModQuery& qu
     std::string sortParam = mapSortParam(query.sort);
     std::string url;
 
-    if (!query.categoryId.empty()) {
-        url = std::string(GB_API_BASE) + "/Mod/Index?_nPerpage=" + std::to_string(perPage) +
-              "&_nPage=" + std::to_string(query.page) +
-              "&_aFilters[Generic_Category]=" + http::escape(query.categoryId) +
-              "&_sSort=" + sortParam;
-    } else {
+    if (!query.keyword.empty()) {
+        // Subfeed supports _sName search but rejects Generic_* _sSort values with HTTP 400
         url = std::string(GB_API_BASE) + "/Game/" + std::to_string(gbId) +
               "/Subfeed?_nPage=" + std::to_string(query.page) +
               "&_nPerpage=" + std::to_string(perPage) +
-              "&_csvModelInclusions=Mod&_sSort=" + sortParam;
-    }
-
-    if (!query.keyword.empty()) {
-        url += "&_sName=" + http::escape(query.keyword);
+              "&_sName=" + http::escape(query.keyword) +
+              "&_csvModelInclusions=Mod";
+    } else if (!query.categoryId.empty()) {
+        url = std::string(GB_API_BASE) + "/Mod/Index?_nPerpage=" + std::to_string(perPage) +
+              "&_nPage=" + std::to_string(query.page) +
+              "&_aFilters%5BGeneric_Category%5D=" + http::escape(query.categoryId) +
+              "&_sSort=" + sortParam;
+    } else {
+        url = std::string(GB_API_BASE) + "/Mod/Index?_nPerpage=" + std::to_string(perPage) +
+              "&_nPage=" + std::to_string(query.page) +
+              "&_aFilters%5BGeneric_Game%5D=" + std::to_string(gbId) +
+              "&_sSort=" + sortParam;
     }
 
     auto resp = gbGet(url, token);

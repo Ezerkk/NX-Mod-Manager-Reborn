@@ -1,42 +1,87 @@
 {
-  "version": 1,
-  "description": "Static mapping from Nintendo Switch Title ID (TID) to GameBanana Game ID for NX-Mod-Manager-Reborn (maintained by Ezerkk).",
+  "version": 2,
+  "updated": "2026-11-29",
+  "source": "https://github.com/Ezerkk/NX-Mod-Manager-Reborn",
   "games": {
     "0100F2C0115B6000": {
       "name": "The Legend of Zelda: Tears of the Kingdom",
-      "gamebananaId": 19597
+      "gamebananaId": 7617
     },
     "01007EF00011E000": {
       "name": "The Legend of Zelda: Breath of the Wild",
-      "gamebananaId": 5856
+      "gamebananaId": 6386
+    },
+    "0100453019AA8000": {
+      "name": "The Legend of Zelda: Echoes of Wisdom",
+      "gamebananaId": 20511
+    },
+    "01009AA000FAA000": {
+      "name": "The Legend of Zelda: Link's Awakening",
+      "gamebananaId": 7562
+    },
+    "01002DA013484000": {
+      "name": "The Legend of Zelda: Skyward Sword HD",
+      "gamebananaId": 12657
     },
     "01006A800016E000": {
       "name": "Super Smash Bros. Ultimate",
-      "gamebananaId": 6463
+      "gamebananaId": 6498
     },
     "0100152000022000": {
       "name": "Mario Kart 8 Deluxe",
-      "gamebananaId": 6009
+      "gamebananaId": 6507
     },
     "0100000000010000": {
       "name": "Super Mario Odyssey",
-      "gamebananaId": 6164
+      "gamebananaId": 6376
     },
     "010015100B514000": {
       "name": "Super Mario Bros. Wonder",
-      "gamebananaId": 19329
+      "gamebananaId": 18604
+    },
+    "010028600EBDA000": {
+      "name": "Super Mario 3D World + Bowser's Fury",
+      "gamebananaId": 8482
+    },
+    "010049900F546000": {
+      "name": "Super Mario 3D All-Stars",
+      "gamebananaId": 8481
+    },
+    "01009B90006DC000": {
+      "name": "Super Mario Maker 2",
+      "gamebananaId": 7348
+    },
+    "0100BC0018138000": {
+      "name": "Super Mario RPG",
+      "gamebananaId": 18647
+    },
+    "0100EA80032EA000": {
+      "name": "New Super Mario Bros. U Deluxe",
+      "gamebananaId": 6886
+    },
+    "010057D00ECE4000": {
+      "name": "Mario Strikers: Battle League",
+      "gamebananaId": 16585
+    },
+    "0100965017338000": {
+      "name": "Super Mario Party Jamboree",
+      "gamebananaId": 20512
+    },
+    "01006D0017F7A000": {
+      "name": "Mario & Luigi: Brothership",
+      "gamebananaId": 20508
     },
     "0100A3D008C5C000": {
       "name": "Pokemon Scarlet",
-      "gamebananaId": 16597
+      "gamebananaId": 17220
     },
     "01008F6008C5E000": {
       "name": "Pokemon Violet",
-      "gamebananaId": 16597
+      "gamebananaId": 17220
     },
     "01001F5010DFA000": {
       "name": "Pokemon Legends: Arceus",
-      "gamebananaId": 16147
+      "gamebananaId": 15053
     },
     "0100ABF008968000": {
       "name": "Pokemon Sword",
@@ -56,19 +101,67 @@
     },
     "01006F8002326000": {
       "name": "Animal Crossing: New Horizons",
-      "gamebananaId": 8394
+      "gamebananaId": 7923
     },
     "0100C2500FC20000": {
       "name": "Splatoon 3",
-      "gamebananaId": 16588
+      "gamebananaId": 15056
+    },
+    "0100F8F0000A2000": {
+      "name": "Splatoon 2",
+      "gamebananaId": 6383
     },
     "0100A6301214E000": {
       "name": "Fire Emblem Engage",
       "gamebananaId": 17832
     },
+    "010055D009F78000": {
+      "name": "Fire Emblem: Three Houses",
+      "gamebananaId": 7492
+    },
     "010093801237C000": {
       "name": "Metroid Dread",
       "gamebananaId": 14275
+    },
+    "0100B04011742000": {
+      "name": "Monster Hunter Rise",
+      "gamebananaId": 8898
+    },
+    "0100E95004038000": {
+      "name": "Xenoblade Chronicles 2",
+      "gamebananaId": 7242
+    },
+    "010074F013262000": {
+      "name": "Xenoblade Chronicles 3",
+      "gamebananaId": 16871
+    },
+    "010060000F480000": {
+      "name": "Sonic Frontiers",
+      "gamebananaId": 17497
+    },
+    "01002B301170E000": {
+      "name": "Persona 5 Royal",
+      "gamebananaId": 17354
+    },
+    "0100C9A00ECE6000": {
+      "name": "Kirby and the Forgotten Land",
+      "gamebananaId": 15908
+    },
+    "01004D300C5AE000": {
+      "name": "Luigi's Mansion 3",
+      "gamebananaId": 7659
+    },
+    "010016300B000000": {
+      "name": "Pikmin 4",
+      "gamebananaId": 18712
+    },
+    "01004A4010FEA000": {
+      "name": "Bayonetta 3",
+      "gamebananaId": 17404
+    },
+    "0100633007D48000": {
+      "name": "Hollow Knight",
+      "gamebananaId": 8609
     }
   }
 }

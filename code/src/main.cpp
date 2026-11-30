@@ -105,9 +105,15 @@ int main(int argc, char* argv[]) {
     brls::Application::setGlobalQuit(false);
 
     // 长时间任务期间禁止息屏，应用退出时恢复系统默认行为
+    // ExitEvent fires inside Application::exit() BEFORE Application::clear() destroys UI pages
+    // and BEFORE SwitchPlatform/deko3d is destroyed — stop all workers & HTTP transfers here first!
     brls::Application::getPlatform()->disableScreenDimming(true);
     brls::Application::getExitEvent()->subscribe([] {
+        config::setAppExiting(true);
         brls::Application::getPlatform()->disableScreenDimming(false);
+        http::cancelAll();
+        FrameQueue::shutdown();
+        ThreadPool::instance().shutdown();
     });
 
     // 推送全局 Shell Activity，普通页面由其内部 PageHost 管理
@@ -116,10 +122,7 @@ int main(int argc, char* argv[]) {
     while (brls::Application::mainLoop()) {
     }
 
-    // Strict teardown order for HOS 21.x–23.5.0+ stability:
-    // 1. Abort any in-flight HTTP transfers immediately so worker threads exit without stalling
-    // 2. Join all background worker threads before tearing down HTTP/NACP services
-    // 3. Shutdown FrameQueue, restore CPU/HomeButton state, flush NACP cache, cleanup libcurl
+    // Idempotent post-loop teardown (all UI pages and worker threads are already cleanly stopped)
     http::cancelAll();
     ThreadPool::instance().shutdown();
     FrameQueue::shutdown();

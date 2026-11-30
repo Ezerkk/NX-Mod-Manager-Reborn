@@ -26,7 +26,18 @@ std::string TidMapCache::normalizeTid(const std::string& tid) {
     return out;
 }
 
-bool TidMapCache::parseJsonLocked(const char* data, size_t size) {
+int TidMapCache::peekJsonVersion(const char* data, size_t size) {
+    if (!data || size == 0) return 0;
+    yyjson_doc* doc = yyjson_read(data, size, 0);
+    if (!doc) return 0;
+    yyjson_val* root = yyjson_doc_get_root(doc);
+    yyjson_val* ver = root ? yyjson_obj_get(root, "version") : nullptr;
+    int v = (ver && yyjson_is_int(ver)) ? static_cast<int>(yyjson_get_sint(ver)) : 0;
+    yyjson_doc_free(doc);
+    return v;
+}
+
+bool TidMapCache::parseJsonLocked(const char* data, size_t size, int* outVersion) {
     if (!data || size == 0) return false;
     yyjson_doc* doc = yyjson_read(data, size, 0);
     if (!doc) return false;
@@ -37,6 +48,10 @@ bool TidMapCache::parseJsonLocked(const char* data, size_t size) {
         yyjson_doc_free(doc);
         return false;
     }
+
+    yyjson_val* verVal = yyjson_obj_get(root, "version");
+    int version = (verVal && yyjson_is_int(verVal)) ? static_cast<int>(yyjson_get_sint(verVal)) : 0;
+    if (outVersion) *outVersion = version;
 
     size_t idx, max;
     yyjson_val* key;
@@ -61,6 +76,9 @@ bool TidMapCache::parseJsonLocked(const char* data, size_t size) {
     }
 
     yyjson_doc_free(doc);
+    if (!m_entries.empty() && version > m_loadedVersion) {
+        m_loadedVersion = version;
+    }
     return !m_entries.empty();
 }
 
@@ -68,26 +86,29 @@ void TidMapCache::loadLocalFallbacksLocked() {
     if (m_localLoaded) return;
     m_localLoaded = true;
 
-    // 1. Try local SD cache first
-    auto sdData = fs::readFile(config::tidMapCachePath);
-    if (!sdData.empty()) {
-        if (parseJsonLocked(reinterpret_cast<const char*>(sdData.data()), sdData.size())) {
-            return;
+    // 1. Always load bundled RomFS tid_map.json first as a verified baseline
+    int romfsVersion = 0;
+    FILE* fp = std::fopen("romfs:/data/tid_map.json", "rb");
+    if (fp) {
+        if (std::fseek(fp, 0, SEEK_END) == 0) {
+            long len = std::ftell(fp);
+            if (len > 0 && len < 4 * 1024 * 1024 && std::fseek(fp, 0, SEEK_SET) == 0) {
+                std::vector<char> buf(static_cast<size_t>(len));
+                size_t got = std::fread(buf.data(), 1, buf.size(), fp);
+                if (got > 0) parseJsonLocked(buf.data(), got, &romfsVersion);
+            }
         }
+        std::fclose(fp);
     }
 
-    // 2. Fallback to RomFS bundled tid_map.json
-    FILE* fp = std::fopen("romfs:/data/tid_map.json", "rb");
-    if (!fp) return;
-    if (std::fseek(fp, 0, SEEK_END) == 0) {
-        long len = std::ftell(fp);
-        if (len > 0 && len < 4 * 1024 * 1024 && std::fseek(fp, 0, SEEK_SET) == 0) {
-            std::vector<char> buf(static_cast<size_t>(len));
-            size_t got = std::fread(buf.data(), 1, buf.size(), fp);
-            if (got > 0) parseJsonLocked(buf.data(), got);
+    // 2. Overlay local SD cache only if its schema version is >= bundled RomFS version
+    auto sdData = fs::readFile(config::tidMapCachePath);
+    if (!sdData.empty()) {
+        int sdVersion = peekJsonVersion(reinterpret_cast<const char*>(sdData.data()), sdData.size());
+        if (sdVersion >= romfsVersion) {
+            parseJsonLocked(reinterpret_cast<const char*>(sdData.data()), sdData.size());
         }
     }
-    std::fclose(fp);
 }
 
 void TidMapCache::ensureLoaded(std::stop_token token) {
@@ -110,9 +131,11 @@ void TidMapCache::ensureLoaded(std::stop_token token) {
     auto resp = http::requestToMemory(req);
     if (token.stop_requested() || !api::utils::isOk(resp) || resp.body.empty()) return;
 
-    // Validate JSON before saving to SD cache
+    // Validate JSON and only apply if remote version >= current loaded version
     std::lock_guard lock(m_mutex);
-    if (parseJsonLocked(reinterpret_cast<const char*>(resp.body.data()), resp.body.size())) {
+    int remoteVersion = peekJsonVersion(reinterpret_cast<const char*>(resp.body.data()), resp.body.size());
+    if (remoteVersion >= m_loadedVersion &&
+        parseJsonLocked(reinterpret_cast<const char*>(resp.body.data()), resp.body.size())) {
         fs::ensureDir(config::modShopDir);
         fs::writeFile(config::tidMapCachePath, resp.body.data(), resp.body.size());
     }
