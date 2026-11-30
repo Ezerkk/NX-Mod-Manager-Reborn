@@ -17,6 +17,7 @@
 #include "ui/view/scrollHint.hpp"
 #include "ui/view/skeletonView.hpp"
 #include "utils/imageDecoder.hpp"
+#include <atomic>
 #include <borealis.hpp>
 #include <stop_token>
 
@@ -96,6 +97,7 @@ private:
 
     bool m_detailLoaded = false;
     bool m_layoutReady = false;
+    std::atomic<bool> m_downloading{false};
 
     void setHeader();
     void setupNavigationActions();

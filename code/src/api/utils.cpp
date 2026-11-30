@@ -10,6 +10,7 @@
 
 #include <borealis/core/i18n.hpp>
 #include <cstdio>
+#include <switch.h>
 
 namespace api::utils {
 
@@ -74,20 +75,56 @@ http::Response downloadToFile(const std::string& url, const std::string& path, s
     auto slashPos = path.rfind('/');
     if (slashPos != std::string::npos && slashPos != 0) fs::ensureDir(path.substr(0, slashPos));
 
-    FILE* fp = std::fopen(path.c_str(), "wb");
-    if (!fp) return response;
-    std::setvbuf(fp, nullptr, _IOFBF, 512 * 1024);
+    constexpr int MAX_ATTEMPTS = 3;
+    for (int attempt = 0; attempt < MAX_ATTEMPTS; ++attempt) {
+        if (token.stop_requested()) {
+            response.cancelled = true;
+            break;
+        }
 
-    auto request = makeRequest(http::Method::Get, url, token);
-    request.progress = progress;
+        std::remove(path.c_str());
+        FILE* fp = std::fopen(path.c_str(), "wb");
+        if (!fp) {
+            response = http::Response{};
+            response.networkCode = -1;
+            response.error = "fopen failed";
+            return response;
+        }
+        std::setvbuf(fp, nullptr, _IOFBF, 128 * 1024);
 
-    response = http::requestStream(request, [fp](const uint8_t* data, size_t size) {
-        return std::fwrite(data, 1, size, fp) == size;
-    });
+        // Use clean headers for third-party CDN redirects (avoid custom X-* headers rejected by edge caches)
+        http::Request request;
+        request.method = http::Method::Get;
+        request.url = url;
+        request.token = token;
+        addHeader(request.headers, "Accept", "*/*");
+        request.progress = progress;
 
-    std::fclose(fp);
+        response = http::requestStream(request, [fp](const uint8_t* data, size_t size) {
+            return std::fwrite(data, 1, size, fp) == size;
+        });
 
-    if (!isOk(response)) std::remove(path.c_str());
+        std::fclose(fp);
+
+        if (isOk(response)) {
+            return response;
+        }
+
+        std::remove(path.c_str());
+        if (response.cancelled || token.stop_requested()) break;
+
+        // Only retry on transient network/TLS errors or 429/5xx server errors
+        bool retryable = (response.networkCode != 0) ||
+                         (response.statusCode == 429 || response.statusCode == 502 ||
+                          response.statusCode == 503 || response.statusCode == 504);
+        if (!retryable || attempt + 1 >= MAX_ATTEMPTS) break;
+
+        int backoffMs = 500 * (attempt + 1);
+        for (int elapsed = 0; elapsed < backoffMs; elapsed += 50) {
+            if (token.stop_requested()) break;
+            svcSleepThread(50ULL * 1000 * 1000);
+        }
+    }
 
     return response;
 }

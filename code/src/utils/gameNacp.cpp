@@ -8,6 +8,7 @@
 
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <switch.h>
 #include <zlib.h>
 
@@ -74,9 +75,11 @@ static uint32_t getGameVersion(uint64_t appId) {
 
 namespace gameNacp {
 
+static std::mutex g_nacpMutex;
 static bool g_nacpInitialized = false;
 
 void init() {
+    std::lock_guard lock(g_nacpMutex);
     if (g_nacpInitialized) return;
     nsInitialize();
     nxtcInitialize();
@@ -84,6 +87,7 @@ void init() {
 }
 
 void cleanup() {
+    std::lock_guard lock(g_nacpMutex);
     if (!g_nacpInitialized) return;
     nxtcFlushCacheFile();
     nxtcExit();
@@ -92,7 +96,9 @@ void cleanup() {
 }
 
 GameMetadata getGameNACP(uint64_t appId) {
+    std::lock_guard lock(g_nacpMutex);
     GameMetadata meta;
+    if (!g_nacpInitialized) return meta;
 
     uint32_t liveVersion = getGameVersion(appId);
 
@@ -142,6 +148,8 @@ GameMetadata getGameNACP(uint64_t appId) {
 }
 
 std::string getEnglishName(uint64_t appId) {
+    std::lock_guard lock(g_nacpMutex);
+    if (!g_nacpInitialized) return "";
     auto controlData = std::make_unique<NsApplicationControlData>();
     uint64_t jpegSize = 0;
 
@@ -162,6 +170,8 @@ std::string getEnglishName(uint64_t appId) {
 }
 
 std::string getVersion(uint64_t appId) {
+    std::lock_guard lock(g_nacpMutex);
+    if (!g_nacpInitialized) return "";
     uint32_t liveVersion = getGameVersion(appId);
     NxTitleCacheApplicationMetadata* cached = nxtcGetApplicationMetadataEntryById(appId);
     if (cached && cached->version && liveVersion == cached->version_info) {
@@ -191,7 +201,9 @@ std::string getVersion(uint64_t appId) {
 }
 
 std::vector<uint64_t> getInstalledGameTids() {
+    std::lock_guard lock(g_nacpMutex);
     std::vector<uint64_t> tids;
+    if (!g_nacpInitialized) return tids;
 
     constexpr s32 PAGE_SIZE = 30;
     NsApplicationRecord records[PAGE_SIZE];

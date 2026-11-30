@@ -593,6 +593,7 @@ void StoreModDetail::onFileCardClicked(size_t fileIndex) {
 }
 
 void StoreModDetail::onDownloadAction() {
+    if (m_downloading.load(std::memory_order_acquire)) return;
     auto& detail = m_manager.getDetail();
     if (detail.files.empty()) {
         CustomDialog::show(brls::getStr("page/storeModDetail/noFiles"), {{brls::getStr("page/storeModDetail/ok"), [] { CustomDialog::close(); }}});
@@ -649,8 +650,14 @@ void StoreModDetail::showDownloadConfirmDialog() {
 }
 
 void StoreModDetail::startDownload(bool updateMode) {
+    bool expected = false;
+    if (!m_downloading.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) return;
+
     auto& detail = m_manager.getDetail();
-    if (detail.files.empty()) return;
+    if (detail.files.empty()) {
+        m_downloading.store(false, std::memory_order_release);
+        return;
+    }
 
     size_t fileIdx = std::min(m_manager.selectedFileIndex(), detail.files.size() - 1);
     api::mod::StoreFileInfo targetFile = detail.files[fileIdx];
@@ -660,6 +667,7 @@ void StoreModDetail::startDownload(bool updateMode) {
 
     auto onCancel = [this] {
         m_downloadStop.request_stop();
+        m_downloading.store(false, std::memory_order_release);
         ProgressDialog::close();
     };
 
@@ -679,6 +687,13 @@ void StoreModDetail::startDownload(bool updateMode) {
     auto provider = StoreProviderRegistry::instance().providerByKey(m_manager.providerKey());
 
     ThreadPool::instance().submit([this, updateMode, modId, targetFile = std::move(targetFile), expectedFileSize, gameTid, gameNameEn, gameName, modName, provider](std::stop_token token) {
+        struct DownloadFlagGuard {
+            std::atomic<bool>* flag;
+            std::stop_token tk;
+            ~DownloadFlagGuard() {
+                if (!tk.stop_requested() && flag) flag->store(false, std::memory_order_release);
+            }
+        } flagGuard{&m_downloading, token};
         std::string modDirName = textClean::sanitizeFat32Name(modName, 64, false, false);
         if (modDirName.empty()) modDirName = "mod_" + std::to_string(modId);
 

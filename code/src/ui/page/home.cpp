@@ -206,8 +206,8 @@ void Home::toggleFavorite() {
 void Home::applyGameDisplayName(int idx, const std::string& name) {
     m_gameManager.setDisplayName(idx, name);
     auto& game = m_gameManager.games()[idx];
-    auto* cell = m_grid->getGridItemByIndex(idx);
-    if (cell) static_cast<GameCard*>(cell)->setGame(game.displayName, game.version, game.modCount);
+    auto* cell = dynamic_cast<GameCard*>(m_grid->getGridItemByIndex(idx));
+    if (cell) cell->setGame(game.displayName, game.version, game.modCount);
 }
 
 void Home::manualSetGameDisplayName() {

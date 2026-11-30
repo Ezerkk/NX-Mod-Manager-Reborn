@@ -614,8 +614,8 @@ void ModList::submitUpdateCheck() {
 void ModList::applyModDisplayName(int idx, const std::string& name) {
     m_modManager.setDisplayName(idx, name);
     auto& mod = m_modManager.mods()[idx];
-    auto* cell = m_grid->getGridItemByIndex(idx);
-    if (cell) static_cast<ModCard*>(cell)->setMod(mod.displayName, mod.type, mod.isInstalled, m_modManager.game().isModsDisabled, mod.modID, mod.hasUpdate);
+    auto* cell = dynamic_cast<ModCard*>(m_grid->getGridItemByIndex(idx));
+    if (cell) cell->setMod(mod.displayName, mod.type, mod.isInstalled, m_modManager.game().isModsDisabled, mod.modID, mod.hasUpdate);
 }
 
 void ModList::manualSetModDisplayName() {
@@ -643,8 +643,8 @@ void ModList::resetModDisplayName() {
 void ModList::applyModType(int idx, const std::string& type) {
     m_modManager.setType(idx, type);
     auto& mod = m_modManager.mods()[idx];
-    auto* cell = m_grid->getGridItemByIndex(idx);
-    if (cell) static_cast<ModCard*>(cell)->setMod(mod.displayName, mod.type, mod.isInstalled, m_modManager.game().isModsDisabled, mod.modID, mod.hasUpdate);
+    auto* cell = dynamic_cast<ModCard*>(m_grid->getGridItemByIndex(idx));
+    if (cell) cell->setMod(mod.displayName, mod.type, mod.isInstalled, m_modManager.game().isModsDisabled, mod.modID, mod.hasUpdate);
     if (static_cast<size_t>(idx) == m_lastFocusIndex) m_tagType->setText(modTypeText(type));
 }
 

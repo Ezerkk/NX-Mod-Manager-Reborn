@@ -90,17 +90,29 @@ bool isArcropolisMarker(const std::string& entryName) {
 
 bool isPcOnlyFile(const std::string& relPath) {
     std::string low = toLowerCopy(relPath);
+    for (char& c : low) if (c == '\\') c = '/';
     if (endsWithIgnoreCase(low, ".exe") || endsWithIgnoreCase(low, ".dll") ||
         endsWithIgnoreCase(low, ".msi") || endsWithIgnoreCase(low, ".bat") ||
         endsWithIgnoreCase(low, ".cmd") || endsWithIgnoreCase(low, ".asi") ||
         endsWithIgnoreCase(low, ".vpk") || endsWithIgnoreCase(low, ".wua") ||
-        endsWithIgnoreCase(low, ".cia") || endsWithIgnoreCase(low, ".3dsx")) {
+        endsWithIgnoreCase(low, ".cia") || endsWithIgnoreCase(low, ".3dsx") ||
+        endsWithIgnoreCase(low, ".uplugin") ||
+        endsWithIgnoreCase(low, "-windows.pak") || endsWithIgnoreCase(low, "-windows.ucas") ||
+        endsWithIgnoreCase(low, "-windows.utoc") || endsWithIgnoreCase(low, "_windows.pak") ||
+        endsWithIgnoreCase(low, "_windows.ucas") || endsWithIgnoreCase(low, "_windows.utoc")) {
         return true;
     }
     if (low.find("bepinex/") != std::string::npos ||
         low.find("melonloader/") != std::string::npos ||
         low.find("reframework/") != std::string::npos ||
-        low.find("windowsnoeditor") != std::string::npos) {
+        low.find("ue4ss/") != std::string::npos ||
+        low.find("binaries/win64") != std::string::npos ||
+        low.find("binaries/win32") != std::string::npos ||
+        low.find("paks/windows/") != std::string::npos ||
+        low.find("windowsnoeditor") != std::string::npos ||
+        low.find("-win64") != std::string::npos ||
+        low.find("_win64") != std::string::npos ||
+        low.find("scripts/main.lua") != std::string::npos) {
         return true;
     }
     return false;
@@ -156,12 +168,13 @@ bool isIgnoredHelperDirName(const std::string& dirName) {
 
 /** @brief Return relative UE4/UE5 ~mods path inside romfs for known Unreal Switch Title IDs */
 const char* knownUnrealModsRelPath(const std::string& upperTid) {
-    if (upperTid == "0100A250097F0000") return "romfs/RED/Content/Paks/~mods";     // Dragon Ball FighterZ
-    if (upperTid == "010063B012DC6000") return "romfs/Project/Content/Paks/~mods"; // Shin Megami Tensei V
-    if (upperTid == "0100B870126CE000") return "romfs/Project/Content/Paks/~mods"; // Shin Megami Tensei V: Vengeance
-    if (upperTid == "010016300B000000") return "romfs/Carrot/Content/Paks/~mods";  // Pikmin 4
-    if (upperTid == "01006000040C2000") return "romfs/Yoshi/Content/Paks/~mods";   // Yoshi's Crafted World
-    if (upperTid == "01008C901A438000") return "romfs/Peach/Content/Paks/~mods";   // Princess Peach: Showtime!
+    if (upperTid == "0100A250097F0000") return "romfs/RED/Content/Paks/~mods";          // Dragon Ball FighterZ
+    if (upperTid == "010035F022078000") return "romfs/SparkingZERO/Content/Paks/~mods"; // Dragon Ball: Sparking! ZERO
+    if (upperTid == "010063B012DC6000") return "romfs/Project/Content/Paks/~mods";      // Shin Megami Tensei V
+    if (upperTid == "0100B870126CE000") return "romfs/Project/Content/Paks/~mods";      // Shin Megami Tensei V: Vengeance
+    if (upperTid == "010016300B000000") return "romfs/Carrot/Content/Paks/~mods";       // Pikmin 4
+    if (upperTid == "01006000040C2000") return "romfs/Yoshi/Content/Paks/~mods";        // Yoshi's Crafted World
+    if (upperTid == "01008C901A438000") return "romfs/Peach/Content/Paks/~mods";        // Princess Peach: Showtime!
     return nullptr;
 }
 
@@ -260,7 +273,9 @@ bool dirHasSwitchAssets(const std::string& dirPath) {
                 std::string full = cur + "/" + entry.name;
                 if (!entry.isFile) {
                     stack.push_back(std::move(full));
-                } else if (isSwitchAssetExtension(entry.name) && !isPcOnlyFile(entry.name)) {
+                } else if (isPcOnlyFile(full)) {
+                    return false;
+                } else if (isSwitchAssetExtension(entry.name)) {
                     return true;
                 }
             }
@@ -427,6 +442,10 @@ bool tryWrapBareUnrealPak(const std::string& extractDir, const std::string& uppe
                     continue;
                 }
                 if (endsWithIgnoreCase(entry.name, ".pak") && !isPcOnlyFile(full)) {
+                    // For mixed PC/Switch UE5 games (like Sparking! ZERO), require explicit Switch marker on bare .pak files
+                    if (upperTid == "010035F022078000" && toLowerCopy(entry.name).find("switch") == std::string::npos) {
+                        continue;
+                    }
                     std::string label = (cur == extractDir) ? "" : cur.substr(extractDir.size() + 1);
                     paks.push_back({cur, label, entry.name});
                 }

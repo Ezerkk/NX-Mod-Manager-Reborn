@@ -327,8 +327,8 @@ void StoreModList::openDetail(size_t index) {
             prepareLocalModManager();
             applyLocalState(mod);
         }
-        auto* cell = m_grid->getGridItemByIndex(index);
-        if (cell) static_cast<StoreModCard*>(cell)->setMod(mod.modName, mod.uploadTime, mod.modType, mod.gameVersion, likes, dislikes, downloads, mod.downloaded, mod.hasUpdate);
+        auto* cell = dynamic_cast<StoreModCard*>(m_grid->getGridItemByIndex(index));
+        if (cell) cell->setMod(mod.modName, mod.uploadTime, mod.modType, mod.gameVersion, likes, dislikes, downloads, mod.downloaded, mod.hasUpdate);
     };
     Page::pushPage(new StoreModDetail(
         mod.modId,

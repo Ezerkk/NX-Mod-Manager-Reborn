@@ -360,16 +360,27 @@ void analyzeFlattenedFileList(yyjson_val* rootVal, api::mod::StoreFileInfo& file
         // Skip macOS metadata entries
         if (low.find("__macosx/") != std::string::npos || low.find("/.ds_store") != std::string::npos) continue;
 
-        // Check PC / non-Switch executables or loaders
+        // Check PC / non-Switch executables, UE5 PC plugins, or Windows-cooked paks
         if (endsWithLow(low, ".exe") || endsWithLow(low, ".dll") ||
             endsWithLow(low, ".msi") || endsWithLow(low, ".bat") ||
-            endsWithLow(low, ".asi") || endsWithLow(low, ".vpk") ||
-            endsWithLow(low, ".wua") || endsWithLow(low, ".cia") ||
-            endsWithLow(low, ".3dsx") ||
+            endsWithLow(low, ".cmd") || endsWithLow(low, ".asi") ||
+            endsWithLow(low, ".vpk") || endsWithLow(low, ".wua") ||
+            endsWithLow(low, ".cia") || endsWithLow(low, ".3dsx") ||
+            endsWithLow(low, ".uplugin") ||
+            endsWithLow(low, "-windows.pak") || endsWithLow(low, "-windows.ucas") ||
+            endsWithLow(low, "-windows.utoc") || endsWithLow(low, "_windows.pak") ||
+            endsWithLow(low, "_windows.ucas") || endsWithLow(low, "_windows.utoc") ||
             low.find("bepinex/") != std::string::npos ||
             low.find("melonloader/") != std::string::npos ||
             low.find("reframework/") != std::string::npos ||
-            low.find("windowsnoeditor") != std::string::npos) {
+            low.find("ue4ss/") != std::string::npos ||
+            low.find("binaries/win64") != std::string::npos ||
+            low.find("binaries/win32") != std::string::npos ||
+            low.find("paks/windows/") != std::string::npos ||
+            low.find("windowsnoeditor") != std::string::npos ||
+            low.find("-win64") != std::string::npos ||
+            low.find("_win64") != std::string::npos ||
+            low.find("scripts/main.lua") != std::string::npos) {
             file.hasPcFiles = true;
             continue;
         }
@@ -379,10 +390,12 @@ void analyzeFlattenedFileList(yyjson_val* rootVal, api::mod::StoreFileInfo& file
             hasExplicitUltimateMods = true;
         }
         if (low.find("content/paks/") != std::string::npos &&
+            low.find("paks/windows/") == std::string::npos &&
             (endsWithLow(low, ".pak") || endsWithLow(low, ".ucas") || endsWithLow(low, ".utoc"))) {
             file.hasUnrealPak = true;
         }
-        if (endsWithLow(low, ".pak") && (isUnrealTid || low.find("-switch") != std::string::npos)) {
+        if (endsWithLow(low, ".pak") &&
+            (isUnrealTid || low.find("-switch") != std::string::npos)) {
             file.hasUnrealPak = true;
         }
         if (endsWithLow(low, ".pchtxt")) file.hasPchtxt = true;
@@ -1063,7 +1076,13 @@ api::ApiResult GameBananaProvider::downloadModFile(
     auto resp = api::utils::downloadToFile(file.downloadUrl, destPath, progress, token);
     if (api::utils::isOk(resp)) return {true, ""};
     if (resp.cancelled) return {false, ""};
-    return {false, brls::getStr("other/api/modDownloadFailed")};
+    std::string detail = brls::getStr("other/api/modDownloadFailed");
+    if (resp.statusCode > 0) {
+        detail += " (HTTP " + std::to_string(resp.statusCode) + ")";
+    } else if (resp.networkCode != 0) {
+        detail += " (net " + std::to_string(resp.networkCode) + ")";
+    }
+    return {false, std::move(detail)};
 }
 
 api::mod::ModUpdateCheckResult GameBananaProvider::checkModUpdates(

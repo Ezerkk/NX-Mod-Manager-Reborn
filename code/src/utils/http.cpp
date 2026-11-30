@@ -141,12 +141,12 @@ void init() {
     bool fullRam = (at == AppletType_Application || at == AppletType_SystemApplication);
     if (fullRam) {
         cfg.tcp_rx_buf_max_size = 256 * 1024;
-        cfg.num_bsd_sessions    = 8;
+        cfg.num_bsd_sessions    = 12;
         cfg.sb_efficiency       = 4;
     } else {
-        // Conservative buffer footprint with enough BSD sessions for 3 worker threads in Applet Mode
+        // Enough BSD sessions for 3-hop CDN redirects + parallel API/thumbnail loads in Applet Mode
         cfg.tcp_rx_buf_max_size = 128 * 1024;
-        cfg.num_bsd_sessions    = 4;
+        cfg.num_bsd_sessions    = 8;
         cfg.sb_efficiency       = 2;
     }
     socketInitialize(&cfg);
@@ -324,18 +324,20 @@ static void setCommonOptions(CURL* curl, std::stop_token* token, bool isMemoryRe
     // 仅共享 DNS 缓存，限制每线程连接池数量与存活时间，防止 Switch BSD socket / TLS 耗尽。
     if (g_share) curl_easy_setopt(curl, CURLOPT_SHARE, g_share);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);                  // 多线程必须关闭 SIGALRM 信号
+    curl_easy_setopt(curl, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_1); // Avoid Switch Cloudflare HTTP/2 stream drops
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "NX-Mod-Manager-Reborn/" APP_VERSION);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);            // 自动跟随重定向
+    curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 10L);
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);            // 跳过 SSL 证书验证
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);            // 跳过主机名验证
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);           // 连接超时 10 秒
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);           // 连接超时 15 秒（适配 3 跳 CDN 重定向）
     if (isMemoryRequest) {
         curl_easy_setopt(curl, CURLOPT_TIMEOUT, 60L);              // 内存 API 请求总超时 60 秒
     }
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1024L);        // 低速阈值 1KB/s
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 30L);           // 低速持续 30 秒则断开
-    curl_easy_setopt(curl, CURLOPT_MAXCONNECTS, 2L);               // 限制单线程连接缓存，防止耗尽 BSD sessions
-    curl_easy_setopt(curl, CURLOPT_MAXAGE_CONN, 30L);              // 30 秒后回收空闲连接，避免休眠后死套接字
+    curl_easy_setopt(curl, CURLOPT_MAXCONNECTS, 4L);               // 足够容纳多跳重定向连接，防止反复断连
+    curl_easy_setopt(curl, CURLOPT_MAXAGE_CONN, 45L);              // 45 秒后回收空闲连接，避免休眠后死套接字
     curl_easy_setopt(curl, CURLOPT_TCP_KEEPALIVE, 1L);
     curl_easy_setopt(curl, CURLOPT_BUFFERSIZE, 128 * 1024L);       // 接收缓冲区 128KB（降低常驻内存）
     curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");           // 自动支持 gzip 压缩
@@ -404,11 +406,46 @@ static void performRequest(const Request& request, Response& response, void* wri
     if (headers) curl_slist_free_all(headers);
 }
 
+static bool isRetryableTransientError(const Response& r) {
+    if (r.cancelled) return false;
+    if (r.networkCode == CURLE_COULDNT_RESOLVE_HOST ||
+        r.networkCode == CURLE_COULDNT_CONNECT ||
+        r.networkCode == CURLE_OPERATION_TIMEDOUT ||
+        r.networkCode == CURLE_SSL_CONNECT_ERROR ||
+        r.networkCode == CURLE_GOT_NOTHING ||
+        r.networkCode == CURLE_SEND_ERROR ||
+        r.networkCode == CURLE_RECV_ERROR ||
+        r.networkCode == CURLE_PARTIAL_FILE) {
+        return true;
+    }
+    if (r.networkCode == 0 && (r.statusCode == 429 || r.statusCode == 502 || r.statusCode == 503 || r.statusCode == 504)) {
+        return true;
+    }
+    return false;
+}
+
+static void sleepInterruptibleMs(int ms, std::stop_token token) {
+    for (int elapsed = 0; elapsed < ms; elapsed += 50) {
+        if (g_abortAll.load(std::memory_order_relaxed) || token.stop_requested()) return;
+        svcSleepThread(50ULL * 1000 * 1000);
+    }
+}
+
 // ── 公开接口 ──────────────────────────────────────────
 
 Response requestToMemory(const Request& request) {
     Response response;
-    performRequest(request, response, &response.body, writeMemoryCallback, true);
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        response = Response{};
+        performRequest(request, response, &response.body, writeMemoryCallback, true);
+        if ((response.networkCode == 0 && response.statusCode >= 200 && response.statusCode < 300) ||
+            !isRetryableTransientError(response) ||
+            request.token.stop_requested() ||
+            g_abortAll.load(std::memory_order_relaxed)) {
+            break;
+        }
+        sleepInterruptibleMs(400, request.token);
+    }
     return response;
 }
 
