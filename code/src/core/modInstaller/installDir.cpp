@@ -9,6 +9,7 @@
 #include "core/modInstaller/specialRules.hpp"
 #include "utils/appLog.hpp"
 #include "utils/archiveExtractor.hpp"
+#include "utils/cheatSanitizer.hpp"
 #include "utils/fsHelper.hpp"
 #include "utils/crc32.hpp"
 #include "utils/format.hpp"
@@ -32,6 +33,8 @@ enum class FileAction {
     SkipConflict,
     OverwriteConflict,
     MergeRstb,
+    WriteSanitizedCheat,
+    MergeCheat,
 };
 
 struct DirModFile {
@@ -212,7 +215,27 @@ InstallResult installFromDir(const ModInfo& mod, const GameInfo& game, ModGameTy
 
         int64_t diskCrc = crc::fromFile(file.targetPath.c_str(), buf.crc, crcBufSize, &token);
         if (token.stop_requested()) return result;
-        if (diskCrc < 0) continue;
+        if (diskCrc < 0) {
+            if (cheatSanitizer::isAtmosphereCheatTxtPath(file.targetPath) &&
+                file.size > 0 && file.size <= 2 * 1024 * 1024) {
+                auto srcBytes = fs::readFile(file.sourcePath);
+                if (!srcBytes.empty()) {
+                    std::string srcStr(reinterpret_cast<const char*>(srcBytes.data()), srcBytes.size());
+                    auto san = cheatSanitizer::sanitizeText(srcStr);
+                    if (!san.txtContent.empty()) {
+                        mergedPayloads.emplace(i, std::vector<uint8_t>(san.txtContent.begin(), san.txtContent.end()));
+                        file.action = FileAction::WriteSanitizedCheat;
+                        if (san.droppedInvalid > 0 || san.droppedLimit > 0) {
+                            appLog::info("Installer", "Sanitized cheat " + file.targetPath +
+                                " (kept=" + std::to_string(san.titles.size()) +
+                                " invalid=" + std::to_string(san.droppedInvalid) +
+                                " trimmed=" + std::to_string(san.droppedLimit) + ")");
+                        }
+                    }
+                }
+            }
+            continue;
+        }
 
         int64_t srcCrc = crc::fromFile(file.sourcePath.c_str(), buf.crc, crcBufSize, &token);
         if (token.stop_requested()) return result;
@@ -222,6 +245,24 @@ InstallResult installFromDir(const ModInfo& mod, const GameInfo& game, ModGameTy
             refCount.increment(file.targetPath);
             if (progressCb) progressCb({false, copiedFiles, totalFiles, brls::getStr("other/installer/detectingConflicts"), 0, 0});
             continue;
+        }
+
+        // Auto-merge Atmosphere cheat .txt files (deduplicated & strictly dmnt:cht compliant)
+        if (cheatSanitizer::isAtmosphereCheatTxtPath(file.targetPath) &&
+            file.size > 0 && file.size <= 2 * 1024 * 1024) {
+            auto diskBytes = fs::readFile(file.targetPath);
+            auto srcBytes = fs::readFile(file.sourcePath);
+            if (!diskBytes.empty() && !srcBytes.empty()) {
+                std::string diskStr(reinterpret_cast<const char*>(diskBytes.data()), diskBytes.size());
+                std::string srcStr(reinterpret_cast<const char*>(srcBytes.data()), srcBytes.size());
+                auto merged = cheatSanitizer::mergeTexts(diskStr, srcStr);
+                if (!merged.txtContent.empty()) {
+                    mergedPayloads.emplace(i, std::vector<uint8_t>(merged.txtContent.begin(), merged.txtContent.end()));
+                    file.action = FileAction::MergeCheat;
+                    result.mergedCount++;
+                    continue;
+                }
+            }
         }
 
         // Auto-merge BotW ResourceSizeTable (RSTB) transparently when valid
@@ -331,8 +372,28 @@ InstallResult installFromDir(const ModInfo& mod, const GameInfo& game, ModGameTy
         if (file.action == FileAction::SkipIdentical || file.action == FileAction::SkipConflict) continue;
         const char* fileName = utils::lastSegment(file.sourcePath);
 
-        // Auto-merged BotW RSTB (backup previous disk RSTB, then write merged table)
-        if (file.action == FileAction::MergeRstb) {
+        // Sanitized Atmosphere cheat .txt (new file on SD)
+        if (file.action == FileAction::WriteSanitizedCheat) {
+            if (!cache.empty() && !flushCache()) break;
+
+            const auto& payload = mergedPayloads[i];
+            uint32_t rc = fs::writeFile(file.targetPath, payload.data(), payload.size());
+            if (rc != 0) {
+                writtenFiles.push_back(file.targetPath);
+                result.errorFile = file.targetPath;
+                result.errorMsg = brls::getStr("other/installer/writeFailed", format::resultHex(rc));
+                failed = true;
+                break;
+            }
+            writtenFiles.push_back(file.targetPath);
+            appLog::info("Installer", "Installed cheat: " + file.targetPath + " (" + std::to_string(payload.size()) + " B)");
+            ++copiedFiles;
+            if (progressCb) progressCb({false, copiedFiles, totalFiles, fileName, 0, 0});
+            continue;
+        }
+
+        // Auto-merged BotW RSTB or Atmosphere cheat .txt (backup previous disk file, then write merged payload)
+        if (file.action == FileAction::MergeRstb || file.action == FileAction::MergeCheat) {
             if (!cache.empty() && !flushCache()) break;
 
             if (!backupSession.backupExistingFile(file.targetPath, buf.crc, crcBufSize)) {
@@ -348,6 +409,9 @@ InstallResult installFromDir(const ModInfo& mod, const GameInfo& game, ModGameTy
                 result.errorMsg = brls::getStr("other/installer/writeFailed", format::resultHex(rc));
                 failed = true;
                 break;
+            }
+            if (file.action == FileAction::MergeCheat) {
+                appLog::info("Installer", "Merged cheat: " + file.targetPath + " (" + std::to_string(payload.size()) + " B)");
             }
             ++copiedFiles;
             if (progressCb) progressCb({false, copiedFiles, totalFiles, fileName, 0, 0});

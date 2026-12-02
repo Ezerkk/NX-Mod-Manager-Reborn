@@ -48,6 +48,12 @@ std::string getEnglishName(uint64_t appId);
 std::string getVersion(uint64_t appId);
 
 /**
+ * @brief 获取游戏当前已安装的更新版本号（0 = 基础版, 65536 = Update #1, ..., -1 = 未安装/查询失败）
+ * @param appId 游戏 appId
+ */
+int64_t getInstalledUpdateVersion(uint64_t appId);
+
+/**
  * @brief 枚举 Switch 上所有已安装的游戏 TID（过滤非游戏应用）
  * @return 已安装游戏的 TID 列表
  */

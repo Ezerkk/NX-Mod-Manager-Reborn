@@ -112,6 +112,9 @@ CreateDirsResult createDirs(const std::vector<std::string>& dirs) {
     CreateDirsResult result;
     for (const auto& dir : dirs) {
         uint32_t rc = fs::createDir(dir);
+        if (rc != 0 && fs::ensureDir(dir)) {
+            rc = 0;
+        }
         if (rc != 0) {
             result.success = false;
             result.errorPath = dir;

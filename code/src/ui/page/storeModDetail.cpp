@@ -686,7 +686,8 @@ void StoreModDetail::startDownload(bool updateMode) {
 
     int modId = detail.modId;
     int64_t expectedFileSize = targetFile.fileSize > 0 ? targetFile.fileSize : detail.fileSize;
-    std::string gameTid = detail.gameTid;
+    std::string gameTid = detail.gameTid.empty() ? m_manager.gameTid() : detail.gameTid;
+    for (char& c : gameTid) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
     std::string gameNameEn = detail.gameNameEn.empty() ? m_gameName : detail.gameNameEn;
     std::string gameName = detail.gameName.empty() ? m_gameName : detail.gameName;
     std::string modName = detail.modName;
@@ -707,7 +708,7 @@ void StoreModDetail::startDownload(bool updateMode) {
                         : targetFile.isRawPchtxt   ? ".pchtxt"
                         : targetFile.isRawIps      ? ".ips"
                                                    : ".zip";
-        if (!targetFile.isRawCheatTxt && !targetFile.isRawPchtxt && !targetFile.isRawIps && targetFile.multiPartUrls.size() <= 1) {
+        if (!targetFile.isRawCheatTxt && !targetFile.isCheatPack && !targetFile.isRawPchtxt && !targetFile.isRawIps && targetFile.multiPartUrls.size() <= 1) {
             auto dot = targetFile.fileName.rfind('.');
             if (dot != std::string::npos) {
                 ext = targetFile.fileName.substr(dot);
@@ -810,6 +811,9 @@ void StoreModDetail::startDownload(bool updateMode) {
                 int64_t sz = fs::getFileSize(partPath);
                 if (sz > 0) completedBytes += static_cast<size_t>(sz);
             }
+        } else if (targetFile.isCheatPack) {
+            std::string cheatDir = extractDir + "/contents/" + gameTid + "/cheats";
+            result = provider->downloadModFile(targetFile, cheatDir, onProgress, token);
         } else {
             result = provider->downloadModFile(targetFile, tempPath, onProgress, token);
         }
@@ -834,12 +838,16 @@ void StoreModDetail::startDownload(bool updateMode) {
         std::string stagedPath = tempPath;
         bool isZip = false;
 
-        if (targetFile.isRawCheatTxt) {
-            // Package raw Atmosphere cheat .txt into contents/<TID>/cheats/<BUILD_ID>.txt
+        if (targetFile.isCheatPack) {
+            stagedPath = extractDir;
+            isZip = false;
+        } else if (targetFile.isRawCheatTxt) {
+            // Package raw Atmosphere cheat .txt into contents/<TID>/cheats/<build_id>.txt (lowercase hex matching dmnt)
             std::string cheatName = textClean::sanitizeFat32Name(targetFile.fileName, 64, false, true);
             if (cheatName.empty() || cheatName.size() < 4 || cheatName.compare(cheatName.size() - 4, 4, ".txt") != 0) {
                 cheatName = (targetFile.buildId.empty() ? "cheat" : targetFile.buildId) + ".txt";
             }
+            for (char& c : cheatName) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             std::string cheatDir = extractDir + "/contents/" + gameTid + "/cheats";
             if (!fs::ensureDir(cheatDir) || !fs::moveFile(tempPath, cheatDir + "/" + cheatName)) {
                 fs::deleteFile(tempPath);

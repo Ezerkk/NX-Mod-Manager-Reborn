@@ -13,8 +13,10 @@
 #pragma once
 
 #include "store/modStoreProvider.hpp"
+#include "utils/cheatSanitizer.hpp"
 
 #include <chrono>
+#include <cstdint>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -87,14 +89,37 @@ private:
         std::chrono::steady_clock::time_point fetchedAt{};
     };
 
+    struct BuildVersionInfo {
+        std::unordered_map<std::string, std::string> bidToLabel;
+        std::unordered_map<int64_t, std::string> versionToBid;
+        int64_t latestVersion = -1;
+    };
+
+    struct MergedBuildPack {
+        std::string buildId;
+        cheatSanitizer::SanitizeResult sanitized;
+        std::string fingerprint;
+    };
+
+    struct AllVersionsPack {
+        std::vector<MergedBuildPack> builds;
+        std::string combinedFingerprint;
+        size_t totalBytes = 0;
+        size_t totalCodes = 0;
+        std::string attribution;
+    };
+
     std::string getRepo() const;
     std::string getBranch() const;
 
     /** @brief Fetch a small JSON file from raw.githubusercontent.com with tiny RAM LRU cache */
     bool fetchRawJsonCached(const std::string& relPath, std::string& outBody, long& outHttpStatus, std::stop_token token);
 
-    /** @brief Map Build ID -> human-readable game version hint from versions/<TID>.json */
-    std::unordered_map<std::string, std::string> fetchBuildVersionMap(const std::string& tidUpper, std::stop_token token);
+    /** @brief Map Build ID <-> human-readable game version hint from versions/<TID>.json */
+    BuildVersionInfo fetchBuildVersionInfo(const std::string& tidUpper, std::stop_token token);
+
+    /** @brief Collect & merge all Build IDs across cheats/, cheats_gbatemp/, cheats_gfx/ into Atmosphere-valid files */
+    AllVersionsPack buildAllVersionsPack(const std::string& tidUpper, std::stop_token token);
 
     std::mutex m_cacheMutex;
     std::vector<CachedJsonEntry> m_jsonCache; // Bounded RAM LRU cache for Applet Mode safety

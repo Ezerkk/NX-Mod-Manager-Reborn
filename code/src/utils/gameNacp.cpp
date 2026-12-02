@@ -63,14 +63,35 @@ static void decompressNacpLang(NsApplicationControlData* controlData) {
  * @return 当前安装内容版本号，查询失败时返回 0xFFFFFFFE
  */
 static uint32_t getGameVersion(uint64_t appId) {
-    NsApplicationContentMetaStatus entries[2]{};
+    NsApplicationContentMetaStatus entries[32]{};
     s32 count = 0;
 
-    Result rc = nsListApplicationContentMetaStatus(appId, 0, entries, 2, &count);
+    Result rc = nsListApplicationContentMetaStatus(appId, 0, entries, 32, &count);
     if (R_FAILED(rc) || count <= 0) return 0xFFFFFFFE;
 
-    s32 index = count >= 2 && entries[1].meta_type == NcmContentMetaType_Patch ? 1 : 0;
-    return entries[index].version;
+    bool foundPatch = false;
+    uint32_t bestPatchVer = 0;
+    bool foundApp = false;
+    uint32_t appVer = 0;
+
+    s32 safeCount = count < 32 ? count : 32;
+    for (s32 i = 0; i < safeCount; ++i) {
+        if (entries[i].meta_type == NcmContentMetaType_Patch) {
+            if (!foundPatch || entries[i].version > bestPatchVer) {
+                bestPatchVer = entries[i].version;
+                foundPatch = true;
+            }
+        } else if (entries[i].meta_type == NcmContentMetaType_Application) {
+            if (!foundApp) {
+                appVer = entries[i].version;
+                foundApp = true;
+            }
+        }
+    }
+
+    if (foundPatch) return bestPatchVer;
+    if (foundApp) return appVer;
+    return entries[0].version;
 }
 
 namespace gameNacp {
@@ -198,6 +219,13 @@ std::string getVersion(uint64_t appId) {
     }
 
     return version;
+}
+
+int64_t getInstalledUpdateVersion(uint64_t appId) {
+    std::lock_guard lock(g_nacpMutex);
+    if (!g_nacpInitialized || appId == 0) return -1;
+    uint32_t ver = getGameVersion(appId);
+    return (ver == 0xFFFFFFFE) ? -1 : static_cast<int64_t>(ver);
 }
 
 std::vector<uint64_t> getInstalledGameTids() {

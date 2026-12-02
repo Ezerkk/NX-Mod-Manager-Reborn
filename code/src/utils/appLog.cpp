@@ -10,7 +10,9 @@
 #include "core/device.hpp"
 #include "store/storeProviderRegistry.hpp"
 #include "store/tidMap.hpp"
+#include "utils/format.hpp"
 #include "utils/fsHelper.hpp"
+#include "utils/gameNacp.hpp"
 
 #include <algorithm>
 #include <borealis/core/logger.hpp>
@@ -245,6 +247,47 @@ void clearDirectoryFiles(const std::string& dirPath) {
     closedir(dir);
 }
 
+std::string collectActiveCheatsSummary() {
+    std::string out;
+    static const char* kContentsDir = "/atmosphere/contents";
+    DIR* dir = opendir(kContentsDir);
+    if (!dir) return "  (none — /atmosphere/contents not found)\n";
+
+    int shown = 0;
+    constexpr int kMaxEntries = 32;
+    while (struct dirent* ent = readdir(dir)) {
+        if (!ent->d_name || ent->d_name[0] == '.') continue;
+        std::string tid(ent->d_name);
+        if (tid.size() != 16) continue;
+
+        std::string cheatsDir = std::string(kContentsDir) + "/" + tid + "/cheats";
+        DIR* cdir = opendir(cheatsDir.c_str());
+        if (!cdir) continue;
+
+        uint64_t appId = format::appIdFromHex(tid);
+        int64_t installedVer = appId ? gameNacp::getInstalledUpdateVersion(appId) : -1;
+        std::string verTag = (installedVer >= 0) ? (" [consoleUpdate=" + std::to_string(installedVer) + "]") : "";
+
+        while (struct dirent* cent = readdir(cdir)) {
+            if (!cent->d_name || cent->d_name[0] == '.') continue;
+            std::string fname(cent->d_name);
+            if (!endsWithIgnoreCase(fname, ".txt")) continue;
+            std::string full = cheatsDir + "/" + fname;
+            struct stat st{};
+            long long sz = (stat(full.c_str(), &st) == 0) ? static_cast<long long>(st.st_size) : -1;
+            out += "  - " + tid + "/cheats/" + fname + " (" + std::to_string(sz) + " B)" + verTag + "\n";
+            if (++shown >= kMaxEntries) break;
+        }
+        closedir(cdir);
+        if (shown >= kMaxEntries) {
+            out += "  ... (truncated)\n";
+            break;
+        }
+    }
+    closedir(dir);
+    return out.empty() ? "  (none found)\n" : out;
+}
+
 } // namespace
 
 void init() {
@@ -432,6 +475,9 @@ CollectResult collectDiagnosticBundle(const std::string& extraContext) {
     for (const auto& f : exportedFiles) {
         report += "  - " + f + "\n";
     }
+
+    report += "\nActive Atmosphere Cheats on SD:\n";
+    report += collectActiveCheatsSummary();
 
     report += "\n==========================================================\n";
     report += "  PREVIOUS SESSION LOG (last " + std::to_string(TAIL_LINES_IN_REPORT) + " lines)\n";

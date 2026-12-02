@@ -10,6 +10,7 @@
 #include "core/modInstaller/modFileRefCount.hpp"
 #include "common/config.hpp"
 #include "utils/appLog.hpp"
+#include "utils/cheatSanitizer.hpp"
 #include "utils/fsHelper.hpp"
 #include "utils/zipReader.hpp"
 #include "utils/crc32.hpp"
@@ -29,6 +30,8 @@ enum class ZipFileAction {
     SkipConflict,
     OverwriteConflict,
     MergeRstb,
+    WriteSanitizedCheat,
+    MergeCheat,
 };
 
 struct ZipModFile {
@@ -134,7 +137,23 @@ InstallResult installFromZip(const ModInfo& mod, const GameInfo& game, ModGameTy
 
         int64_t diskCrc = crc::fromFile(modFiles[i].targetPath.c_str(), buf.crc, crcBufSize, &token);
         if (token.stop_requested()) return result;
-        if (diskCrc < 0) continue;
+        if (diskCrc < 0) {
+            if (cheatSanitizer::isAtmosphereCheatTxtPath(modFiles[i].targetPath) &&
+                modFiles[i].entry->uncompressedSize > 0 &&
+                modFiles[i].entry->uncompressedSize <= 2 * 1024 * 1024) {
+                std::vector<uint8_t> srcBytes(static_cast<size_t>(modFiles[i].entry->uncompressedSize));
+                size_t got = zip.readFile(*modFiles[i].entry, srcBytes.data(), srcBytes.size());
+                if (got == srcBytes.size()) {
+                    std::string srcStr(reinterpret_cast<const char*>(srcBytes.data()), srcBytes.size());
+                    auto san = cheatSanitizer::sanitizeText(srcStr);
+                    if (!san.txtContent.empty()) {
+                        mergedPayloads.emplace(i, std::vector<uint8_t>(san.txtContent.begin(), san.txtContent.end()));
+                        modFiles[i].action = ZipFileAction::WriteSanitizedCheat;
+                    }
+                }
+            }
+            continue;
+        }
 
         if (static_cast<uint32_t>(diskCrc) == modFiles[i].entry->crc32) {
             modFiles[i].action = ZipFileAction::SkipIdentical;
@@ -142,6 +161,26 @@ InstallResult installFromZip(const ModInfo& mod, const GameInfo& game, ModGameTy
             refCount.increment(modFiles[i].targetPath);
             if (progressCb) progressCb({false, copiedFiles, totalFiles, brls::getStr("other/installer/detectingConflicts"), 0, 0});
             continue;
+        }
+
+        // Auto-merge Atmosphere cheat .txt files (deduplicated & strictly dmnt:cht compliant)
+        if (cheatSanitizer::isAtmosphereCheatTxtPath(modFiles[i].targetPath) &&
+            modFiles[i].entry->uncompressedSize > 0 &&
+            modFiles[i].entry->uncompressedSize <= 2 * 1024 * 1024) {
+            auto diskBytes = fs::readFile(modFiles[i].targetPath);
+            std::vector<uint8_t> srcBytes(static_cast<size_t>(modFiles[i].entry->uncompressedSize));
+            size_t got = zip.readFile(*modFiles[i].entry, srcBytes.data(), srcBytes.size());
+            if (got == srcBytes.size() && !diskBytes.empty()) {
+                std::string diskStr(reinterpret_cast<const char*>(diskBytes.data()), diskBytes.size());
+                std::string srcStr(reinterpret_cast<const char*>(srcBytes.data()), srcBytes.size());
+                auto merged = cheatSanitizer::mergeTexts(diskStr, srcStr);
+                if (!merged.txtContent.empty()) {
+                    mergedPayloads.emplace(i, std::vector<uint8_t>(merged.txtContent.begin(), merged.txtContent.end()));
+                    modFiles[i].action = ZipFileAction::MergeCheat;
+                    result.mergedCount++;
+                    continue;
+                }
+            }
         }
 
         // Auto-merge BotW ResourceSizeTable (RSTB) transparently when valid
@@ -220,8 +259,26 @@ InstallResult installFromZip(const ModInfo& mod, const GameInfo& game, ModGameTy
 
         const char* fileName = utils::lastSegment(modFiles[i].entry->path);
 
-        // Auto-merged BotW RSTB
-        if (modFiles[i].action == ZipFileAction::MergeRstb) {
+        // Sanitized Atmosphere cheat .txt (new file on SD)
+        if (modFiles[i].action == ZipFileAction::WriteSanitizedCheat) {
+            const auto& payload = mergedPayloads[i];
+            uint32_t rc = fs::writeFile(modFiles[i].targetPath, payload.data(), payload.size());
+            if (rc != 0) {
+                writtenFiles.push_back(modFiles[i].targetPath);
+                result.errorFile = modFiles[i].targetPath;
+                result.errorMsg = brls::getStr("other/installer/writeFailed", format::resultHex(rc));
+                failed = true;
+                break;
+            }
+            writtenFiles.push_back(modFiles[i].targetPath);
+            appLog::info("Installer", "Installed cheat: " + modFiles[i].targetPath + " (" + std::to_string(payload.size()) + " B)");
+            ++copiedFiles;
+            if (progressCb) progressCb({false, copiedFiles, totalFiles, fileName, 0, 0});
+            continue;
+        }
+
+        // Auto-merged BotW RSTB or Atmosphere cheat .txt
+        if (modFiles[i].action == ZipFileAction::MergeRstb || modFiles[i].action == ZipFileAction::MergeCheat) {
             if (!backupSession.backupExistingFile(modFiles[i].targetPath, buf.crc, crcBufSize)) {
                 result.errorFile = modFiles[i].targetPath;
                 result.errorMsg = brls::getStr("other/installer/writeFailed", "BACKUP");
@@ -235,6 +292,9 @@ InstallResult installFromZip(const ModInfo& mod, const GameInfo& game, ModGameTy
                 result.errorMsg = brls::getStr("other/installer/writeFailed", format::resultHex(rc));
                 failed = true;
                 break;
+            }
+            if (modFiles[i].action == ZipFileAction::MergeCheat) {
+                appLog::info("Installer", "Merged cheat: " + modFiles[i].targetPath + " (" + std::to_string(payload.size()) + " B)");
             }
             ++copiedFiles;
             if (progressCb) progressCb({false, copiedFiles, totalFiles, fileName, 0, 0});

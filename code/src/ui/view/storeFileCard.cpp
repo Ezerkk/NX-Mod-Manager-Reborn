@@ -16,7 +16,9 @@ void StoreFileCard::setFile(const api::mod::StoreFileInfo& file, bool selected) 
     m_size->setText(file.fileSize > 0 ? format::fileSize(file.fileSize) : "");
 
     std::string meta;
-    if (file.isRawCheatTxt) {
+    if (file.isCheatPack) {
+        meta = "[OK] " + brls::getStr("page/storeModDetail/compatSwitchReady") + " [cheats · All Versions]";
+    } else if (file.isRawCheatTxt) {
         meta = "[OK] " + brls::getStr("page/storeModDetail/compatSwitchReady") + " [cheats]";
         if (!file.buildId.empty()) meta += " · BID: " + file.buildId;
     } else if (!file.structureChecked) {

@@ -25,6 +25,7 @@
 #include <borealis/core/i18n.hpp>
 #include <cctype>
 #include <cstdio>
+#include <map>
 #include <unordered_set>
 
 namespace {
@@ -104,6 +105,7 @@ const char* sourceDirCategory(const std::string& dir) {
 struct ParsedExternalId {
     bool valid = false;
     bool isRawTxt = false;
+    bool isAllPack = false;
     std::string sourceDir; // "cheats", "cheats_gfx", or "cheats_gbatemp"
     std::string tidUpper;
     std::string buildId;
@@ -114,10 +116,18 @@ ParsedExternalId parseExternalId(const std::string& ext) {
     ParsedExternalId out;
     size_t p1 = ext.find('|');
     if (p1 == std::string::npos) return out;
+
+    std::string kind = ext.substr(0, p1);
+    if (kind == "all") {
+        out.isAllPack = true;
+        out.tidUpper = toUpperCopy(ext.substr(p1 + 1));
+        out.valid = (out.tidUpper.size() == 16);
+        return out;
+    }
+
     size_t p2 = ext.find('|', p1 + 1);
     if (p2 == std::string::npos) return out;
 
-    std::string kind = ext.substr(0, p1);
     if (kind == "rawtxt") {
         size_t p3 = ext.find('|', p2 + 1);
         if (p3 == std::string::npos) return out;
@@ -137,16 +147,9 @@ ParsedExternalId parseExternalId(const std::string& ext) {
     return out;
 }
 
-/** @brief Serialize a switch-cheats-db Build ID JSON object into valid Atmosphere .txt content */
-struct SerializedBuildCheats {
-    std::string txtContent;
-    std::vector<std::string> cheatTitles;
-    std::string fingerprint;
-};
-
-SerializedBuildCheats serializeBuildObject(yyjson_val* buildObj) {
-    SerializedBuildCheats out;
-    if (!buildObj || !yyjson_is_obj(buildObj)) return out;
+/** @brief Parse all cheat blocks from a switch-cheats-db Build ID JSON object */
+void appendBlocksFromBuildObject(yyjson_val* buildObj, std::vector<cheatSanitizer::CheatBlock>& outBlocks, size_t& droppedInvalid) {
+    if (!buildObj || !yyjson_is_obj(buildObj)) return;
 
     yyjson_val* key = nullptr;
     yyjson_val* val = nullptr;
@@ -156,21 +159,37 @@ SerializedBuildCheats serializeBuildObject(yyjson_val* buildObj) {
         const char* body = yyjson_get_str(val);
         if (!title || !*title || !body || !*body) continue;
 
-        out.cheatTitles.emplace_back(title);
-        std::string block(body);
-        // Normalize CRLF -> LF
-        std::string clean;
-        clean.reserve(block.size() + 2);
-        for (char c : block) {
-            if (c != '\r') clean.push_back(c);
-        }
-        while (!clean.empty() && (clean.back() == '\n' || clean.back() == ' ')) clean.pop_back();
-        if (!clean.empty()) {
-            out.txtContent += clean;
-            out.txtContent += "\n\n";
+        size_t dropped = 0;
+        auto parsed = cheatSanitizer::parseBlocks(std::string(body), &dropped);
+        droppedInvalid += dropped;
+        for (auto& b : parsed) {
+            outBlocks.push_back(std::move(b));
         }
     }
+}
 
+/** @brief Serialize a switch-cheats-db Build ID JSON object into 100% Atmosphere dmnt:cht valid .txt */
+struct SerializedBuildCheats {
+    std::string txtContent;
+    std::vector<std::string> cheatTitles;
+    std::string fingerprint;
+    size_t droppedInvalid = 0;
+    size_t droppedLimit = 0;
+};
+
+SerializedBuildCheats serializeBuildObject(yyjson_val* buildObj) {
+    SerializedBuildCheats out;
+    if (!buildObj || !yyjson_is_obj(buildObj)) return out;
+
+    std::vector<cheatSanitizer::CheatBlock> blocks;
+    size_t parseDropped = 0;
+    appendBlocksFromBuildObject(buildObj, blocks, parseDropped);
+
+    auto sanitized = cheatSanitizer::serializeBlocks(blocks);
+    out.txtContent = std::move(sanitized.txtContent);
+    out.cheatTitles = std::move(sanitized.titles);
+    out.droppedInvalid = parseDropped + sanitized.droppedInvalid;
+    out.droppedLimit = sanitized.droppedLimit;
     out.fingerprint = hexHash8(out.txtContent);
     return out;
 }
@@ -328,26 +347,27 @@ bool GitHubCheatsProvider::fetchRawJsonCached(
     return true;
 }
 
-std::unordered_map<std::string, std::string> GitHubCheatsProvider::fetchBuildVersionMap(
+GitHubCheatsProvider::BuildVersionInfo GitHubCheatsProvider::fetchBuildVersionInfo(
     const std::string& tidUpper,
     std::stop_token token) {
 
-    std::unordered_map<std::string, std::string> map;
+    BuildVersionInfo info;
     std::string jsonBody;
     long status = 0;
     if (!fetchRawJsonCached("versions/" + tidUpper + ".json", jsonBody, status, token)) {
-        return map;
+        return info;
     }
 
     yyjson_doc* doc = yyjson_read(jsonBody.data(), jsonBody.size(), 0);
-    if (!doc) return map;
+    if (!doc) return info;
 
     yyjson_val* root = yyjson_doc_get_root(doc);
     if (root && yyjson_is_obj(root)) {
-        int64_t latestNum = -1;
         yyjson_val* latestVal = yyjson_obj_get(root, "latest");
-        if (latestVal && yyjson_is_int(latestVal)) latestNum = yyjson_get_sint(latestVal);
-        else if (latestVal && yyjson_is_uint(latestVal)) latestNum = static_cast<int64_t>(yyjson_get_uint(latestVal));
+        if (latestVal && yyjson_is_int(latestVal)) info.latestVersion = yyjson_get_sint(latestVal);
+        else if (latestVal && yyjson_is_uint(latestVal)) info.latestVersion = static_cast<int64_t>(yyjson_get_uint(latestVal));
+
+        std::unordered_map<std::string, int64_t> bidBestNum;
 
         yyjson_val* key = nullptr;
         yyjson_val* val = nullptr;
@@ -362,14 +382,85 @@ std::unordered_map<std::string, std::string> GitHubCheatsProvider::fetchBuildVer
             if (!isValidBuildIdKey(bidUpper)) continue;
 
             int64_t num = std::strtoll(k, nullptr, 10);
-            bool isLatest = (latestNum >= 0 && num == latestNum);
-            // Keep the highest version label if multiple updates share a Build ID
-            map[bidUpper] = formatSwitchUpdateVersion(k, isLatest);
+            info.versionToBid[num] = bidUpper;
+
+            bool isLatest = (info.latestVersion >= 0 && num == info.latestVersion);
+            auto bestIt = bidBestNum.find(bidUpper);
+            if (bestIt == bidBestNum.end() || num >= bestIt->second) {
+                bidBestNum[bidUpper] = num;
+                info.bidToLabel[bidUpper] = formatSwitchUpdateVersion(k, isLatest);
+            }
         }
     }
 
     yyjson_doc_free(doc);
-    return map;
+    return info;
+}
+
+GitHubCheatsProvider::AllVersionsPack GitHubCheatsProvider::buildAllVersionsPack(
+    const std::string& tidUpper,
+    std::stop_token token) {
+
+    AllVersionsPack pack;
+    // Order: primary cheats/ first, then GBAtemp extras, then 60FPS/GFX
+    static constexpr const char* kDirs[] = {"cheats", "cheats_gbatemp", "cheats_gfx"};
+    std::map<std::string, std::vector<cheatSanitizer::CheatBlock>> mergedByBid;
+    std::unordered_map<std::string, size_t> droppedByBid;
+
+    for (const char* sourceDir : kDirs) {
+        if (token.stop_requested()) return pack;
+        std::string jsonBody;
+        long status = 0;
+        if (!fetchRawJsonCached(std::string(sourceDir) + "/" + tidUpper + ".json", jsonBody, status, token)) {
+            continue;
+        }
+
+        yyjson_doc* doc = yyjson_read(jsonBody.data(), jsonBody.size(), 0);
+        if (!doc) continue;
+
+        yyjson_val* root = yyjson_doc_get_root(doc);
+        if (root && yyjson_is_obj(root)) {
+            if (pack.attribution.empty()) {
+                pack.attribution = extractAttribution(root);
+            }
+            yyjson_val* key = nullptr;
+            yyjson_val* val = nullptr;
+            size_t idx = 0, max = 0;
+            yyjson_obj_foreach(root, idx, max, key, val) {
+                const char* bidStr = yyjson_get_str(key);
+                if (!bidStr || !yyjson_is_obj(val)) continue;
+                std::string bidUpper = toUpperCopy(bidStr);
+                if (!isValidBuildIdKey(bidUpper)) continue;
+
+                size_t dropped = 0;
+                appendBlocksFromBuildObject(val, mergedByBid[bidUpper], dropped);
+                droppedByBid[bidUpper] += dropped;
+            }
+        }
+        yyjson_doc_free(doc);
+    }
+
+    std::string combinedHashInput;
+    for (auto& [bidUpper, blocks] : mergedByBid) {
+        auto sanitized = cheatSanitizer::serializeBlocks(blocks);
+        sanitized.droppedInvalid += droppedByBid[bidUpper];
+        if (sanitized.txtContent.empty() || sanitized.titles.empty()) continue;
+
+        std::string fp = hexHash8(sanitized.txtContent);
+        combinedHashInput += bidUpper;
+        combinedHashInput.push_back(':');
+        combinedHashInput += fp;
+        combinedHashInput.push_back(';');
+
+        pack.totalBytes += sanitized.txtContent.size();
+        pack.totalCodes += sanitized.titles.size();
+        pack.builds.push_back({bidUpper, std::move(sanitized), std::move(fp)});
+    }
+
+    if (!combinedHashInput.empty()) {
+        pack.combinedFingerprint = hexHash8(combinedHashInput);
+    }
+    return pack;
 }
 
 api::game::GameListResult GitHubCheatsProvider::fetchGameList(
@@ -524,8 +615,18 @@ api::mod::ModListResult GitHubCheatsProvider::fetchModList(
     result.gameName = query.gameNameHint;
     if (token.stop_requested()) return result;
 
-    auto versionMap = fetchBuildVersionMap(result.gameTid, token);
+    auto versionInfo = fetchBuildVersionInfo(result.gameTid, token);
     if (token.stop_requested()) return result;
+
+    // Detect the console's installed update version and matching Build ID (if installed locally)
+    int64_t installedUpdateVer = gameNacp::getInstalledUpdateVersion(format::appIdFromHex(result.gameTid));
+    std::string installedBid;
+    if (installedUpdateVer >= 0) {
+        auto vIt = versionInfo.versionToBid.find(installedUpdateVer);
+        if (vIt != versionInfo.versionToBid.end()) {
+            installedBid = vIt->second;
+        }
+    }
 
     std::vector<std::pair<std::string, std::string>> sources;
     if (query.categoryId.empty() || query.categoryId == "cheats") {
@@ -539,6 +640,7 @@ api::mod::ModListResult GitHubCheatsProvider::fetchModList(
     }
 
     std::vector<api::mod::ModList> allEntries;
+    std::vector<api::mod::ModList> installedEntries;
     std::unordered_set<std::string> seenPrimarySignatures;
     bool anyNetworkSuccess = false;
     bool anyNotFound = false;
@@ -581,8 +683,12 @@ api::mod::ModListResult GitHubCheatsProvider::fetchModList(
                     continue;
                 }
 
-                auto verIt = versionMap.find(bidUpper);
-                std::string verHint = (verIt != versionMap.end()) ? verIt->second : bidUpper.substr(0, 8);
+                auto verIt = versionInfo.bidToLabel.find(bidUpper);
+                std::string verHint = (verIt != versionInfo.bidToLabel.end()) ? verIt->second : bidUpper.substr(0, 8);
+                bool matchesInstalled = !installedBid.empty() && (bidUpper == installedBid);
+                if (matchesInstalled) {
+                    verHint = "★ " + verHint + " (Installed)";
+                }
 
                 std::string extId = sourceDir + "|" + result.gameTid + "|" + bidUpper;
                 std::string modName = std::string(sourceDirPrefix(sourceDir)) + bidUpper +
@@ -616,10 +722,43 @@ api::mod::ModListResult GitHubCheatsProvider::fetchModList(
                 item.authorLink = "https://github.com/" + getRepo();
                 item.fileCrc32 = serialized.fingerprint;
                 // Keep default isPending = true so StoreModList::showCard() unlocks RecyclingGrid interaction
-                allEntries.push_back(std::move(item));
+                if (matchesInstalled) {
+                    installedEntries.push_back(std::move(item));
+                } else {
+                    allEntries.push_back(std::move(item));
+                }
             }
         }
         yyjson_doc_free(doc);
+    }
+
+    // Place Build IDs matching the console's installed game update first
+    if (!installedEntries.empty()) {
+        installedEntries.insert(installedEntries.end(),
+            std::make_move_iterator(allEntries.begin()),
+            std::make_move_iterator(allEntries.end()));
+        allEntries = std::move(installedEntries);
+    }
+
+    // Prepend "[All Versions]" complete cheat pack (like CNX Updater) when browsing All with no keyword filter
+    if (query.categoryId.empty() && kwLower.empty() && anyNetworkSuccess && !allEntries.empty()) {
+        auto allPack = buildAllVersionsPack(result.gameTid, token);
+        if (!allPack.builds.empty()) {
+            std::string extId = "all|" + result.gameTid;
+            api::mod::ModList packItem;
+            packItem.modId = stableCheatModId(extId);
+            packItem.externalId = std::move(extId);
+            packItem.providerKey = providerKey();
+            packItem.modName = "[All Versions] Complete Cheats (" + std::to_string(allPack.builds.size()) + " Build IDs)";
+            packItem.modType = "cheat";
+            packItem.categoryName = "All Versions";
+            packItem.modVersion = std::to_string(allPack.totalCodes) + " codes";
+            packItem.gameVersion = installedBid.empty() ? "All Versions" : ("All Versions · ★ " + installedBid.substr(0, 8));
+            packItem.author = getRepo();
+            packItem.authorLink = "https://github.com/" + getRepo();
+            packItem.fileCrc32 = allPack.combinedFingerprint;
+            allEntries.insert(allEntries.begin(), std::move(packItem));
+        }
     }
 
     // Fallback for custom third-party GitHub repos organized as cheats/<TID>/<BUILD_ID>.txt
@@ -720,6 +859,78 @@ api::mod::ModDetailResult GitHubCheatsProvider::fetchModDetail(
     d.authorLink = "https://github.com/" + getRepo();
     d.profileUrl = d.authorLink;
 
+    if (parsed.isAllPack) {
+        auto allPack = buildAllVersionsPack(parsed.tidUpper, token);
+        if (allPack.builds.empty()) {
+            result.error = brls::getStr("other/api/networkError");
+            return result;
+        }
+        auto versionInfo = fetchBuildVersionInfo(parsed.tidUpper, token);
+        int64_t installedUpdateVer = gameNacp::getInstalledUpdateVersion(format::appIdFromHex(parsed.tidUpper));
+        std::string installedBid;
+        if (installedUpdateVer >= 0) {
+            auto vIt = versionInfo.versionToBid.find(installedUpdateVer);
+            if (vIt != versionInfo.versionToBid.end()) installedBid = vIt->second;
+        }
+
+        d.modName = "[All Versions] Cheats " + parsed.tidUpper;
+        d.modType = "cheat";
+        d.categoryName = "All Versions";
+        d.modVersion = std::to_string(allPack.totalCodes) + " codes";
+        d.gameVersion = "All Versions (" + std::to_string(allPack.builds.size()) + " BIDs)";
+        d.fileSize = static_cast<int64_t>(allPack.totalBytes);
+        d.fileCrc32 = allPack.combinedFingerprint;
+        d.profileUrl = "https://github.com/" + getRepo();
+
+        std::string desc = "Title ID: " + parsed.tidUpper +
+                           "\nMode: All Versions Complete Pack (cheats + GBAtemp + 60FPS/GFX merged per Build ID)" +
+                           "\nSource: " + getRepo() +
+                           "\nInstall Path: /atmosphere/contents/" + parsed.tidUpper + "/cheats/<build_id>.txt";
+        if (installedUpdateVer >= 0) {
+            desc += "\nConsole Installed: " + formatSwitchUpdateVersion(std::to_string(installedUpdateVer), false);
+            if (!installedBid.empty()) desc += " (Build ID: " + installedBid + ")";
+        }
+        desc += "\n\nIncluded Build IDs (" + std::to_string(allPack.builds.size()) + "):\n";
+
+        size_t totalTrimmed = 0;
+        for (const auto& b : allPack.builds) {
+            auto vIt = versionInfo.bidToLabel.find(b.buildId);
+            std::string verHint = (vIt != versionInfo.bidToLabel.end()) ? vIt->second : "Unknown update";
+            bool isMatch = !installedBid.empty() && (b.buildId == installedBid);
+            desc += "• " + toLowerCopy(b.buildId) + ".txt — " + verHint +
+                    " (" + std::to_string(b.sanitized.titles.size()) + " codes)";
+            if (isMatch) desc += " [★ Installed]";
+            desc += "\n";
+            totalTrimmed += (b.sanitized.droppedLimit + b.sanitized.droppedInvalid);
+        }
+        if (totalTrimmed > 0) {
+            desc += "\nAtmosphere dmnt:cht Sanitizer: filtered " + std::to_string(totalTrimmed) +
+                    " invalid/overflow entries (enforcing <=127 cheats, <=256 opcodes, <64KB per file).\n";
+        }
+        if (!allPack.attribution.empty()) {
+            desc += "\nCredits / Notes:\n" + allPack.attribution;
+        }
+        d.description = std::move(desc);
+
+        api::mod::StoreFileInfo file;
+        file.fileId = request.externalId;
+        file.fileName = parsed.tidUpper + " (" + std::to_string(allPack.builds.size()) + " Build IDs)";
+        file.downloadUrl = d.profileUrl;
+        file.fileSize = d.fileSize;
+        file.checksum = d.fileCrc32;
+        file.description = "All Versions · " + std::to_string(allPack.totalCodes) + " codes (Atmosphere validated)";
+        file.isCheatPack = true;
+        file.buildId = "ALL";
+        file.structureChecked = true;
+        file.compatibility = api::mod::StoreFileCompat::Compatible;
+        file.hasCheats = true;
+        file.compatibilitySummary = "[cheats] All " + std::to_string(allPack.builds.size()) + " Build IDs";
+        d.files.push_back(std::move(file));
+
+        result.success = true;
+        return result;
+    }
+
     if (parsed.isRawTxt) {
         d.modName = "[Cheats] " + parsed.buildId;
         d.modType = "cheat";
@@ -738,30 +949,24 @@ api::mod::ModDetailResult GitHubCheatsProvider::fetchModDetail(
             return true;
         });
 
+        std::string bidLower = toLowerCopy(parsed.buildId);
         std::string desc = "Title ID: " + parsed.tidUpper + "\nBuild ID: " + parsed.buildId +
-                           "\nTarget: /atmosphere/contents/" + parsed.tidUpper + "/cheats/" + parsed.buildId + ".txt\n";
+                           "\nTarget: /atmosphere/contents/" + parsed.tidUpper + "/cheats/" + bidLower + ".txt\n";
         if (api::utils::isOk(resp) && !preview.empty()) {
-            d.fileSize = static_cast<int64_t>(preview.size());
-            d.fileCrc32 = hexHash8(preview);
-            desc += "\nIncluded codes:\n";
-            size_t pos = 0;
-            size_t count = 0;
-            while (pos < preview.size() && count < MAX_PREVIEW_CHEAT_TITLES) {
-                size_t nl = preview.find('\n', pos);
-                std::string line = (nl == std::string::npos) ? preview.substr(pos) : preview.substr(pos, nl - pos);
-                pos = (nl == std::string::npos) ? preview.size() : nl + 1;
-                if (!line.empty() && line.back() == '\r') line.pop_back();
-                if (line.size() >= 3 && line.front() == '[' && line.back() == ']') {
-                    desc += "• " + line + "\n";
-                    ++count;
-                }
+            auto sanitized = cheatSanitizer::sanitizeText(preview);
+            d.fileSize = static_cast<int64_t>(sanitized.txtContent.size());
+            d.fileCrc32 = hexHash8(sanitized.txtContent);
+            desc += "\nIncluded codes (" + std::to_string(sanitized.titles.size()) + "):\n";
+            size_t shown = std::min(sanitized.titles.size(), MAX_PREVIEW_CHEAT_TITLES);
+            for (size_t i = 0; i < shown; ++i) {
+                desc += "• " + sanitized.titles[i] + "\n";
             }
         }
         d.description = std::move(desc);
 
         api::mod::StoreFileInfo file;
         file.fileId = request.externalId;
-        file.fileName = parsed.buildId + ".txt";
+        file.fileName = bidLower + ".txt";
         file.downloadUrl = parsed.rawUrl;
         file.fileSize = d.fileSize;
         file.checksum = d.fileCrc32;
@@ -785,7 +990,13 @@ api::mod::ModDetailResult GitHubCheatsProvider::fetchModDetail(
         return result;
     }
 
-    auto versionMap = fetchBuildVersionMap(parsed.tidUpper, token);
+    auto versionInfo = fetchBuildVersionInfo(parsed.tidUpper, token);
+    int64_t installedUpdateVer = gameNacp::getInstalledUpdateVersion(format::appIdFromHex(parsed.tidUpper));
+    std::string installedBid;
+    if (installedUpdateVer >= 0) {
+        auto vIt = versionInfo.versionToBid.find(installedUpdateVer);
+        if (vIt != versionInfo.versionToBid.end()) installedBid = vIt->second;
+    }
 
     yyjson_doc* doc = yyjson_read(jsonBody.data(), jsonBody.size(), 0);
     if (!doc) {
@@ -821,15 +1032,16 @@ api::mod::ModDetailResult GitHubCheatsProvider::fetchModDetail(
     std::string attribution = extractAttribution(root);
     yyjson_doc_free(doc);
 
-    auto verIt = versionMap.find(parsed.buildId);
-    std::string verHint = (verIt != versionMap.end()) ? verIt->second : parsed.buildId.substr(0, 8);
+    auto verIt = versionInfo.bidToLabel.find(parsed.buildId);
+    std::string verHint = (verIt != versionInfo.bidToLabel.end()) ? verIt->second : parsed.buildId.substr(0, 8);
     bool isGfx = (parsed.sourceDir == "cheats_gfx");
+    std::string bidLower = toLowerCopy(parsed.buildId);
 
     d.modName = std::string(sourceDirPrefix(parsed.sourceDir)) + parsed.buildId;
     d.modType = isGfx ? "performance" : "cheat";
     d.categoryName = sourceDirCategory(parsed.sourceDir);
     d.modVersion = std::to_string(serialized.cheatTitles.size()) + " codes";
-    d.gameVersion = verHint;
+    d.gameVersion = (!installedBid.empty() && installedBid == parsed.buildId) ? ("★ " + verHint + " (Installed)") : verHint;
     d.fileSize = static_cast<int64_t>(serialized.txtContent.size());
     d.fileCrc32 = serialized.fingerprint;
     d.profileUrl = "https://github.com/" + getRepo() + "/blob/" + getBranch() + "/" + parsed.sourceDir + "/" + parsed.tidUpper + ".json";
@@ -838,8 +1050,23 @@ api::mod::ModDetailResult GitHubCheatsProvider::fetchModDetail(
                        "\nBuild ID: " + parsed.buildId +
                        "\nGame Version: " + verHint +
                        "\nSource: " + getRepo() + " (" + parsed.sourceDir + ")" +
-                       "\nInstall Path: /atmosphere/contents/" + parsed.tidUpper + "/cheats/" + parsed.buildId + ".txt" +
-                       "\n\nIncluded Codes (" + std::to_string(serialized.cheatTitles.size()) + "):\n";
+                       "\nInstall Path: /atmosphere/contents/" + parsed.tidUpper + "/cheats/" + bidLower + ".txt";
+    if (installedUpdateVer >= 0) {
+        desc += "\nConsole Installed: " + formatSwitchUpdateVersion(std::to_string(installedUpdateVer), false);
+        if (!installedBid.empty()) {
+            desc += " (Build ID: " + installedBid + ")";
+            if (installedBid != parsed.buildId) {
+                desc += "\n[!] Warning: Your Switch game Build ID (" + installedBid +
+                        ") differs from this file (" + parsed.buildId + "). Use '[All Versions]' or select Build ID " + installedBid + "!";
+            }
+        }
+    }
+    if (serialized.droppedLimit > 0 || serialized.droppedInvalid > 0) {
+        desc += "\nAtmosphere dmnt:cht Sanitizer: kept " + std::to_string(serialized.cheatTitles.size()) +
+                " valid codes (filtered " + std::to_string(serialized.droppedInvalid) + " invalid, " +
+                std::to_string(serialized.droppedLimit) + " over 127-cheat/64KB limit).";
+    }
+    desc += "\n\nIncluded Codes (" + std::to_string(serialized.cheatTitles.size()) + "):\n";
 
     size_t shown = std::min(serialized.cheatTitles.size(), MAX_PREVIEW_CHEAT_TITLES);
     for (size_t i = 0; i < shown; ++i) {
@@ -855,7 +1082,7 @@ api::mod::ModDetailResult GitHubCheatsProvider::fetchModDetail(
 
     api::mod::StoreFileInfo file;
     file.fileId = request.externalId;
-    file.fileName = parsed.buildId + ".txt";
+    file.fileName = bidLower + ".txt";
     file.downloadUrl = "https://raw.githubusercontent.com/" + getRepo() + "/" + getBranch() + "/" + parsed.sourceDir + "/" + parsed.tidUpper + ".json";
     file.fileSize = d.fileSize;
     file.checksum = d.fileCrc32;
@@ -899,12 +1126,51 @@ api::ApiResult GitHubCheatsProvider::downloadModFile(
         return result;
     }
 
+    if (parsed.isAllPack) {
+        auto allPack = buildAllVersionsPack(parsed.tidUpper, token);
+        if (token.stop_requested()) return result;
+        if (allPack.builds.empty()) {
+            result.error = brls::getStr("other/api/networkError");
+            return result;
+        }
+        if (!fs::ensureDir(destPath)) {
+            result.error = brls::getStr("other/installer/writeFailed", "MKDIR");
+            return result;
+        }
+
+        size_t writtenBytes = 0;
+        for (const auto& b : allPack.builds) {
+            if (token.stop_requested()) return result;
+            std::string filePath = destPath + "/" + toLowerCopy(b.buildId) + ".txt";
+            uint32_t rc = fs::writeFile(filePath, b.sanitized.txtContent.data(), b.sanitized.txtContent.size());
+            if (rc != 0) {
+                result.error = brls::getStr("other/installer/writeFailed", format::resultHex(rc));
+                return result;
+            }
+            writtenBytes += b.sanitized.txtContent.size();
+            if (progress) progress(allPack.totalBytes, writtenBytes);
+        }
+
+        appLog::info("GitHubCheats", "Staged All-Versions pack for " + parsed.tidUpper +
+            ": " + std::to_string(allPack.builds.size()) + " Build IDs (" + std::to_string(writtenBytes) + " bytes)");
+        result.success = true;
+        return result;
+    }
+
     if (parsed.isRawTxt) {
         auto resp = api::utils::downloadToFile(parsed.rawUrl, destPath, progress, token);
         if (resp.cancelled) return result;
         if (!api::utils::isOk(resp)) {
             result.error = brls::getStr("other/api/networkError");
             return result;
+        }
+        auto rawBytes = fs::readFile(destPath);
+        if (!rawBytes.empty()) {
+            std::string rawStr(reinterpret_cast<const char*>(rawBytes.data()), rawBytes.size());
+            auto sanitized = cheatSanitizer::sanitizeText(rawStr);
+            if (!sanitized.txtContent.empty() && sanitized.modified) {
+                fs::writeFile(destPath, sanitized.txtContent.data(), sanitized.txtContent.size());
+            }
         }
         result.success = true;
         return result;
@@ -998,6 +1264,17 @@ api::mod::ModUpdateCheckResult GitHubCheatsProvider::checkModUpdates(
     }
 
     std::string tidUpper = toUpperCopy(gameTid);
+
+    // Check All-Versions pack update if installed
+    int allPackId = stableCheatModId("all|" + tidUpper);
+    auto allPackIt = installedMap.find(allPackId);
+    if (allPackIt != installedMap.end()) {
+        auto allPack = buildAllVersionsPack(tidUpper, token);
+        if (!allPack.combinedFingerprint.empty() && allPack.combinedFingerprint != allPackIt->second) {
+            result.updatedModIds.push_back(allPackId);
+        }
+    }
+
     const char* dirs[] = {"cheats", "cheats_gfx", "cheats_gbatemp"};
     for (const char* sourceDir : dirs) {
         if (token.stop_requested()) return result;

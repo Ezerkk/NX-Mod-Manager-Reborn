@@ -529,7 +529,7 @@ uint32_t writeFile(const FsPath& path, const void* data, size_t size) {
     if (R_FAILED(rc)) return rc;
 
     if (createRc == 0x402) fsFileSetSize(&file, static_cast<s64>(size));
-    rc = fsFileWrite(&file, 0, data, size, FsWriteOption_None);
+    rc = fsFileWrite(&file, 0, data, size, FsWriteOption_Flush);
     fsFileClose(&file);
     return rc;
 }
