@@ -4,6 +4,7 @@
 
 #include "core/gameManager.hpp"
 #include "common/config.hpp"
+#include "core/modInstaller/conflictBackup.hpp"
 #include "core/modManager.hpp"
 #include "utils/format.hpp"
 #include "utils/textClean.hpp"
@@ -422,6 +423,11 @@ std::string GameManager::addGame(size_t installedIdx, int modCount, int iconId) 
 
 std::string GameManager::addNewGameFromStore(const std::string& gameTid, const std::string& gameNameEn, const std::string& gameName) {
     uint64_t appId = format::appIdFromHex(gameTid);
+    int existing = findByAppId(appId);
+    if (existing >= 0) {
+        return addExistingGameFromStore(m_games[existing].dirPath);
+    }
+
     std::string dirName = textClean::safeDirName(gameNameEn);
     if (dirName.empty()) dirName = gameTid;
 
@@ -518,8 +524,9 @@ void GameManager::resetState(std::function<void(int, int, const std::string&)> o
         // 删除饥荒特殊 MOD 安装映射记录
         fs::deleteFile(game.dirPath + config::dontStarveInstallMapFile);
 
-        // 清理 gameInfo.json 中的状态 key
+        // 清理 gameInfo.json 中的状态 key 与冲突备份
         std::string key = format::appIdHex(game.appId);
+        ModInstaller::conflictBackup::clearGameBackups(key);
         m_jsonCache.removeKey(key, "hasInstalledMod");
         m_jsonCache.removeKey(key, "modsDisabled");
 

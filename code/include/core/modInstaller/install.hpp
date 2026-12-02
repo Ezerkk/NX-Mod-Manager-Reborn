@@ -29,12 +29,23 @@ struct Progress {
     int64_t bytesTotal;         // 当前文件总字节数
 };
 
+/** @brief 冲突处理策略 */
+enum class ConflictPolicy {
+    Ask,                 // Default: stop and report conflicts so UI can prompt user
+    SkipExisting,        // Keep existing files on disk, install only non-conflicting files
+    OverwriteWithBackup, // Back up conflicting files on disk and overwrite (restored on uninstall)
+};
+
 /** @brief 模组安装结果 */
 struct InstallResult {
     bool success = false;       // 是否安装成功
     std::string errorFile;      // 失败时：出错的文件路径
     std::string errorMsg;       // 失败原因
     std::string conflictMod;    // CRC 冲突时，对方 mod 名称
+    int conflictCount = 0;      // 冲突文件总数（ConflictPolicy::Ask 时用于弹窗提示）
+    int mergedCount = 0;        // 自动合并的文件数（如 BotW RSTB）
+    int skippedCount = 0;       // 跳过保留的冲突文件数
+    int overwrittenCount = 0;   // 备份后替换的冲突文件数
 };
 
 /** @brief 模组卸载结果 */
@@ -58,7 +69,7 @@ struct UninstallResult {
  * @param token 取消令牌
  * @return 模组安装结果
  */
-InstallResult install(const ModInfo& mod, const GameInfo& game, ModGameType modGameType, const std::vector<ModInfo>& allMods, std::function<void(const Progress&)> progressCb = nullptr, std::stop_token token = {});
+InstallResult install(const ModInfo& mod, const GameInfo& game, ModGameType modGameType, const std::vector<ModInfo>& allMods, std::function<void(const Progress&)> progressCb = nullptr, std::stop_token token = {}, ConflictPolicy policy = ConflictPolicy::Ask);
 
 /**
  * @brief 卸载模组（自动识别 ZIP/目录）

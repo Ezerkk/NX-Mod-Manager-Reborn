@@ -3,6 +3,7 @@
  */
 
 #include "core/modManager.hpp"
+#include "core/modInstaller/conflictBackup.hpp"
 #include "core/modInstaller/utils.hpp"
 #include "utils/fsHelper.hpp"
 #include "utils/format.hpp"
@@ -385,6 +386,11 @@ bool ModManager::hasUnmanagedMods() const {
     return !m_unmanagedCheatTids.empty() || !m_unmanagedOtherTids.empty();
 }
 
+void ModManager::ignoreUnmanagedMods() {
+    m_unmanagedCheatTids.clear();
+    m_unmanagedOtherTids.clear();
+}
+
 ModGameType ModManager::modGameType() const {
     return m_modGameType;
 }
@@ -592,9 +598,9 @@ int ModManager::findByDirName(const std::string& dirName) const {
     return -1;
 }
 
-ModInstaller::InstallResult ModManager::installMod(int index, std::function<void(const ModInstaller::Progress&)> progressCb, std::stop_token token) {
+ModInstaller::InstallResult ModManager::installMod(int index, std::function<void(const ModInstaller::Progress&)> progressCb, std::stop_token token, ModInstaller::ConflictPolicy policy) {
 
-    return ModInstaller::install(m_mods[index], m_game, m_modGameType, m_mods, progressCb, token);
+    return ModInstaller::install(m_mods[index], m_game, m_modGameType, m_mods, progressCb, token, policy);
 }
 
 ModInstaller::UninstallResult ModManager::uninstallMod(int index, std::function<void(const ModInstaller::Progress&)> progressCb) {
@@ -741,6 +747,9 @@ fs::RemoveResult ModManager::forceClean(std::stop_token token, std::function<voi
         result.errorPath = dontStarveMapPath;
         return result;
     }
+
+    // 清理冲突备份记录
+    ModInstaller::conflictBackup::clearGameBackups(format::appIdHex(m_game.appId));
 
     auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - startTime).count();
     result.elapsed = format::elapsed(elapsedMs);

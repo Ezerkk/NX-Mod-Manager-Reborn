@@ -554,6 +554,14 @@
     "forceClean": "強制清理",
     "forceCleanDesc": "用於修復安裝或解除安裝模組時因異常中斷導致的計數檔案損壞問題。\n - 執行後將強制解除安裝該遊戲的所有模組，包括手動安裝至 SD 卡的模組，請謹慎操作。\n - 計數檔案損壞可能導致衝突偵測異常、模組解除安裝不完整等問題。",
 
-    "storeModNotListed": "該模組未收錄在模組商店！"
+    "unmanagedKeepActive": "保持啟用",
+    "unmanagedExtractBtn": "匯入管理",
+    "storeModNotListed": "該模組未收錄在模組商店！",
+    "installConflictChoice": "偵測到 {} 個衝突檔案，來源：{}\n範例：{}\n\n請選擇保留其他模組並繼續安裝的方式：",
+    "conflictKeepExisting": "保留現有檔案",
+    "conflictOverwriteBackup": "備份並覆蓋",
+    "installMergedNote": "已自動合併：{} 個檔案 (RSTB)",
+    "installSkippedNote": "已跳過並保留現有：{} 個檔案",
+    "installOverwrittenNote": "已備份並覆蓋：{} 個檔案"
   }
 }

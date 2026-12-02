@@ -83,6 +83,7 @@ public:
 
 private:
     std::stop_source m_stopSource;
+    std::stop_source m_bgStopSource; // Screenshots & async compatibility inspection (cancelled when download starts)
     std::stop_source m_downloadStop;
     brls::GenericEvent::Subscription m_focusChangedSubscription;
     StoreModDetailManager m_manager;

@@ -543,17 +543,25 @@
     "dontStarveFirstLaunchTroubleshootingTitle": "Troubleshooting",
     "dontStarveFirstLaunchTroubleshootingBody": "If mod issues occur, use \"Force Clean\" from the menu to quickly delete all Don't Starve mod files from the SD card, then reinstall the mods you need.",
     "unmanagedDetectedTitle": "Local Mods Detected!",
-    "unmanagedDetectedBody": "Mods for this game that are not yet managed by this manager were detected on the SD card. To prevent installation status conflicts and leftover files, these mods must first be extracted into the manager before you can continue managing this game.",
-    "unmanagedExtractionTitle": "Extraction Details",
-    "unmanagedExtractionBody": "Extraction only moves the relevant files from the system mod directory into the manager. Cheats and other mod files will be saved separately. Extracted mods are left uninstalled by default, and you can reinstall them.",
+    "unmanagedDetectedBody": "Mods for this game installed outside this manager (such as translations, dubs, or manual packs) were detected on the SD card. You can keep them active or import them into the manager.",
+    "unmanagedExtractionTitle": "Keep Active vs. Import",
+    "unmanagedExtractionBody": "• Keep Active (Recommended): leaves your existing mods/translations active in romfs and installs new mods alongside them with conflict protection.\n• Import: moves files from /atmosphere/contents/ into the manager (extracted mods start uninstalled until you enable them again).",
     "unmanagedNoticeTitle": "Important",
-    "unmanagedNoticeBody": "Do not exit the application or power off the console during extraction. Selecting \"Back\" returns to the Home page, selecting \"Confirm\" starts extraction immediately.",
+    "unmanagedNoticeBody": "Do not exit the application or power off the console during import. Press B to return to Home.",
+    "unmanagedKeepActive": "Keep Active",
+    "unmanagedExtractBtn": "Import",
     "unmanagedExtractFailed": "Mod extraction failed.\nPlease take a screenshot and contact the author.\nRelated path: {}",
     "unmanagedRollbackFailed": "Extraction failed, and rollback could not be completed.\nPlease take a screenshot and contact the author.\nRelated path: {}",
     "backToHome": "Back to Home",
     "forceClean": "Force Clean",
     "forceCleanDesc": "Used to fix corrupted counter files caused by abnormal interruption during mod install or uninstall.\n - This will force uninstall all mods for this game, including manually installed mods on SD card. Use with caution.\n - Corrupted counter files may cause conflict detection errors and incomplete mod uninstallation.",
 
-    "storeModNotListed": "This mod is not listed in the Mod Store!"
+    "storeModNotListed": "This mod is not listed in the Mod Store!",
+    "installConflictChoice": "Conflict detected ({} file(s)) with: {}\nEx.: {}\n\nChoose how to install without removing other mods:",
+    "conflictKeepExisting": "Keep Existing",
+    "conflictOverwriteBackup": "Overwrite (Backup)",
+    "installMergedNote": "Auto-merged: {} file(s) (RSTB)",
+    "installSkippedNote": "Kept existing on conflict: {} file(s)",
+    "installOverwrittenNote": "Overwritten with reversible backup: {} file(s)"
   }
 }

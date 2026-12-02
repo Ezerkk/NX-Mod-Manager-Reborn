@@ -18,7 +18,7 @@ namespace ModInstaller {
  * @param token 取消令牌
  * @return 模组安装结果
  */
-InstallResult installFromDir(const ModInfo& mod, const GameInfo& game, ModGameType modGameType, const std::vector<ModInfo>& allMods, std::function<void(const Progress&)> progressCb, std::stop_token token);
+InstallResult installFromDir(const ModInfo& mod, const GameInfo& game, ModGameType modGameType, const std::vector<ModInfo>& allMods, std::function<void(const Progress&)> progressCb, std::stop_token token, ConflictPolicy policy = ConflictPolicy::Ask);
 
 /**
  * @brief 卸载目录模组

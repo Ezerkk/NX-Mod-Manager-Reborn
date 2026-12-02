@@ -34,6 +34,7 @@ namespace config {
     constexpr const char* cucholixTidsEtagPath  = "/config/NX-Mod-Manager/modShop/cucholix_tids.etag";
     constexpr const char* appUpdateDir        = "/config/NX-Mod-Manager/appUpdate/";
     constexpr const char* logsDir             = "/config/NX-Mod-Manager/logs/";
+    constexpr const char* conflictBackupDir   = "/config/NX-Mod-Manager/backups/";
     constexpr const char* sessionLogPath      = "/config/NX-Mod-Manager/logs/session.log";
     constexpr const char* previousSessionLogPath = "/config/NX-Mod-Manager/logs/previous_session.log";
     constexpr const char* logExportDir        = "/NX-Mod-Manager-Logs/";

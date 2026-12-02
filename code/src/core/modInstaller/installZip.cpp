@@ -3,10 +3,13 @@
  */
 
 #include "core/modInstaller/installZip.hpp"
+#include "core/modInstaller/conflictBackup.hpp"
+#include "core/modInstaller/rstbMerger.hpp"
 #include "core/modInstaller/utils.hpp"
 #include "core/modInstaller/specialRules.hpp"
 #include "core/modInstaller/modFileRefCount.hpp"
 #include "common/config.hpp"
+#include "utils/appLog.hpp"
 #include "utils/fsHelper.hpp"
 #include "utils/zipReader.hpp"
 #include "utils/crc32.hpp"
@@ -14,15 +17,24 @@
 #include <borealis/core/i18n.hpp>
 
 #include <algorithm>
+#include <unordered_map>
 
 namespace ModInstaller {
 
 namespace {
 
+enum class ZipFileAction {
+    Write,
+    SkipIdentical,
+    SkipConflict,
+    OverwriteConflict,
+    MergeRstb,
+};
+
 struct ZipModFile {
     const ZipEntry* entry;
     std::string targetPath;   // pchtxt 为空，安装时由转换结果决定
-    bool skip = false;        // CRC 匹配后标记跳过，不需复制
+    ZipFileAction action = ZipFileAction::Write;
 };
 
 bool endsWithIgnoreCasePchtxt(const std::string& p) {
@@ -55,7 +67,7 @@ std::vector<ZipModFile> buildModFileList(const std::vector<ZipEntry>& files, con
 
 } // namespace
 
-InstallResult installFromZip(const ModInfo& mod, const GameInfo& game, ModGameType modGameType, const std::vector<ModInfo>& allMods, std::function<void(const Progress&)> progressCb, std::stop_token token) {
+InstallResult installFromZip(const ModInfo& mod, const GameInfo& game, ModGameType modGameType, const std::vector<ModInfo>& allMods, std::function<void(const Progress&)> progressCb, std::stop_token token, ConflictPolicy policy) {
 
     if (progressCb) progressCb({false, 0, 0, brls::getStr("other/installer/scanningFiles"), 0, 0});
 
@@ -108,6 +120,7 @@ InstallResult installFromZip(const ModInfo& mod, const GameInfo& game, ModGameTy
     if (progressCb) progressCb({false, 0, totalFiles, brls::getStr("other/installer/detectingConflicts"), 0, 0});
 
     int copiedFiles = 0;
+    std::unordered_map<int, std::vector<uint8_t>> mergedPayloads;
 
     // CRC 冲突检测（独立阶段，避免与解压写入交替刷 FS 缓存）
     for (int i = 0; i < totalFiles; ++i) {
@@ -122,18 +135,58 @@ InstallResult installFromZip(const ModInfo& mod, const GameInfo& game, ModGameTy
         int64_t diskCrc = crc::fromFile(modFiles[i].targetPath.c_str(), buf.crc, crcBufSize, &token);
         if (diskCrc < 0) continue;
 
-        if (static_cast<uint32_t>(diskCrc) != modFiles[i].entry->crc32) {
-            if (progressCb) progressCb({false, copiedFiles, totalFiles, brls::getStr("other/installer/checkingConflicts"), 0, 0});
-            result.errorFile = modFiles[i].targetPath;
-            result.conflictMod = utils::findConflictModName(modFiles[i].targetPath, modFiles[i].entry->crc32, allMods, buf.crc, crcBufSize, &token);
-            result.errorMsg = brls::getStr("other/installer/modConflict");
-            return result;
+        if (static_cast<uint32_t>(diskCrc) == modFiles[i].entry->crc32) {
+            modFiles[i].action = ZipFileAction::SkipIdentical;
+            ++copiedFiles;
+            refCount.increment(modFiles[i].targetPath);
+            if (progressCb) progressCb({false, copiedFiles, totalFiles, brls::getStr("other/installer/detectingConflicts"), 0, 0});
+            continue;
         }
 
-        modFiles[i].skip = true;
-        ++copiedFiles;
-        refCount.increment(modFiles[i].targetPath);
-        if (progressCb) progressCb({false, copiedFiles, totalFiles, brls::getStr("other/installer/detectingConflicts"), 0, 0});
+        // Auto-merge BotW ResourceSizeTable (RSTB) transparently when valid
+        if (rstb::isRstbPath(modFiles[i].targetPath) &&
+            modFiles[i].entry->uncompressedSize > 0 &&
+            modFiles[i].entry->uncompressedSize <= 8 * 1024 * 1024) {
+            auto diskBytes = fs::readFile(modFiles[i].targetPath);
+            std::vector<uint8_t> srcBytes(static_cast<size_t>(modFiles[i].entry->uncompressedSize));
+            size_t got = zip.readFile(*modFiles[i].entry, srcBytes.data(), srcBytes.size());
+            std::vector<uint8_t> merged;
+            if (got == srcBytes.size() && !diskBytes.empty() && rstb::mergeBytes(diskBytes, srcBytes, merged)) {
+                mergedPayloads.emplace(i, std::move(merged));
+                modFiles[i].action = ZipFileAction::MergeRstb;
+                result.mergedCount++;
+                continue;
+            }
+        }
+
+        if (policy == ConflictPolicy::Ask) {
+            if (result.conflictCount == 0) {
+                if (progressCb) progressCb({false, copiedFiles, totalFiles, brls::getStr("other/installer/checkingConflicts"), 0, 0});
+                result.errorFile = modFiles[i].targetPath;
+                result.conflictMod = utils::findConflictModName(modFiles[i].targetPath, modFiles[i].entry->crc32, allMods, buf.crc, crcBufSize, &token);
+                result.errorMsg = brls::getStr("other/installer/modConflict");
+            }
+            result.conflictCount++;
+        } else if (policy == ConflictPolicy::SkipExisting) {
+            modFiles[i].action = ZipFileAction::SkipConflict;
+            ++copiedFiles;
+            result.skippedCount++;
+        } else {
+            modFiles[i].action = ZipFileAction::OverwriteConflict;
+            result.overwrittenCount++;
+        }
+    }
+
+    if (policy == ConflictPolicy::Ask && result.conflictCount > 0) {
+        return result;
+    }
+
+    conflictBackup::InstallBackupSession backupSession;
+    backupSession.init(tid, mod.dirName);
+    for (const auto& mf : modFiles) {
+        if (mf.action == ZipFileAction::SkipConflict && !mf.targetPath.empty()) {
+            backupSession.recordSkipped(mf.targetPath);
+        }
     }
 
     // 创建目录
@@ -146,6 +199,7 @@ InstallResult installFromZip(const ModInfo& mod, const GameInfo& game, ModGameTy
 
     utils::CreateDirsResult dirResult = utils::createDirs(targetDirs);
     if (!dirResult.success) {
+        backupSession.rollback();
         utils::rollback(writtenFiles, targetDirs, progressCb);
         result.errorFile = dirResult.errorPath;
         result.errorMsg = dirResult.errorMsg;
@@ -161,13 +215,34 @@ InstallResult installFromZip(const ModInfo& mod, const GameInfo& game, ModGameTy
             cancelled = true;
             break;
         }
-        if (modFiles[i].skip) continue;
+        if (modFiles[i].action == ZipFileAction::SkipIdentical || modFiles[i].action == ZipFileAction::SkipConflict) continue;
 
         const char* fileName = utils::lastSegment(modFiles[i].entry->path);
 
+        // Auto-merged BotW RSTB
+        if (modFiles[i].action == ZipFileAction::MergeRstb) {
+            if (!backupSession.backupExistingFile(modFiles[i].targetPath, buf.crc, crcBufSize)) {
+                result.errorFile = modFiles[i].targetPath;
+                result.errorMsg = brls::getStr("other/installer/writeFailed", "BACKUP");
+                failed = true;
+                break;
+            }
+            const auto& payload = mergedPayloads[i];
+            uint32_t rc = fs::writeFile(modFiles[i].targetPath, payload.data(), payload.size());
+            if (rc != 0) {
+                result.errorFile = modFiles[i].targetPath;
+                result.errorMsg = brls::getStr("other/installer/writeFailed", format::resultHex(rc));
+                failed = true;
+                break;
+            }
+            ++copiedFiles;
+            if (progressCb) progressCb({false, copiedFiles, totalFiles, fileName, 0, 0});
+            continue;
+        }
+
         // pchtxt → 转换为 IPS 写入
         if (modFiles[i].targetPath.empty()) {
-            
+
             if (progressCb) progressCb({false, copiedFiles + 1, totalFiles, fileName, 0, modFiles[i].entry->uncompressedSize});
 
             size_t pchtxtSize = zip.readFile(*modFiles[i].entry, buf.io, ioBufSize);
@@ -192,6 +267,16 @@ InstallResult installFromZip(const ModInfo& mod, const GameInfo& game, ModGameTy
             continue;
         }
 
+        bool isOverwrite = (modFiles[i].action == ZipFileAction::OverwriteConflict);
+        if (isOverwrite) {
+            if (!backupSession.backupExistingFile(modFiles[i].targetPath, buf.crc, crcBufSize)) {
+                result.errorFile = modFiles[i].targetPath;
+                result.errorMsg = brls::getStr("other/installer/writeFailed", "BACKUP");
+                failed = true;
+                break;
+            }
+        }
+
         // 普通文件
         if (progressCb) progressCb({false, copiedFiles, totalFiles, fileName, 0, modFiles[i].entry->uncompressedSize});
 
@@ -208,14 +293,14 @@ InstallResult installFromZip(const ModInfo& mod, const GameInfo& game, ModGameTy
 
             uint32_t rc = fs::writeFile(modFiles[i].targetPath, buf.io, bytesRead);
             if (rc != 0) {
-                writtenFiles.push_back(modFiles[i].targetPath);
+                if (!isOverwrite) writtenFiles.push_back(modFiles[i].targetPath);
                 result.errorFile = modFiles[i].targetPath;
                 result.errorMsg = brls::getStr("other/installer/writeFailed", format::resultHex(rc));
                 failed = true;
                 break;
             }
 
-            writtenFiles.push_back(modFiles[i].targetPath);
+            if (!isOverwrite) writtenFiles.push_back(modFiles[i].targetPath);
             ++copiedFiles;
             continue;
         }
@@ -263,23 +348,30 @@ InstallResult installFromZip(const ModInfo& mod, const GameInfo& game, ModGameTy
         zip.endRead();
 
         if (writeError || cancelled) {
-            writtenFiles.push_back(modFiles[i].targetPath);
+            if (!isOverwrite) writtenFiles.push_back(modFiles[i].targetPath);
             if (writeError) failed = true;
             break;
         }
 
-        writtenFiles.push_back(modFiles[i].targetPath);
+        if (!isOverwrite) writtenFiles.push_back(modFiles[i].targetPath);
         ++copiedFiles;
     }
 
-    // 失败或取消 → 回滚
+    // 失败或取消 → 回滚（先恢复备份文件，再清理新建文件与空目录）
     if (failed || cancelled) {
+        backupSession.rollback();
         utils::rollback(writtenFiles, targetDirs, progressCb);
         return result;
     }
 
+    fs::deleteFile(contentsPath + "/" + tid + "/romfs_metadata.bin");
+    backupSession.commit();
     refCount.save();
     specialRules.save();
+    appLog::info("Installer", "Installed zip mod '" + mod.dirName + "' (files=" + std::to_string(totalFiles) +
+        " merged=" + std::to_string(result.mergedCount) +
+        " skipped=" + std::to_string(result.skippedCount) +
+        " overwritten=" + std::to_string(result.overwrittenCount) + ")");
     result.success = true;
     return result;
 }
@@ -331,12 +423,15 @@ UninstallResult uninstallZip(const ModInfo& mod, const GameInfo& game, ModGameTy
     ModFileRefCount refCount;
     refCount.load(game.dirPath + config::refCountFile);
 
+    conflictBackup::UninstallBackupSession backupSession;
+    backupSession.load(tid, mod.dirName);
+
     // 遍历 files，逐个删除
     for (int i = 0; i < totalFiles; ++i) {
         const auto& entry = files[i];
         const char* fileName = utils::lastSegment(entry.path);
 
-        if (utils::endsWith(entry.path, pchtxtExt)) {
+        if (endsWithIgnoreCasePchtxt(entry.path)) {
             if (progressCb) progressCb({false, i + 1, totalFiles, fileName, 0, 0});
             utils::removePchtxt(mod.dirName, gameDirName);
             continue;
@@ -352,7 +447,7 @@ UninstallResult uninstallZip(const ModInfo& mod, const GameInfo& game, ModGameTy
 
         if (progressCb) progressCb({false, i + 1, totalFiles, fileName, 0, 0});
 
-        if (refCount.decrement(targetPath)) fs::deleteFile(targetPath);
+        backupSession.handleFile(targetPath, refCount);
     }
 
     // 遍历 dirs，倒序清理空目录
@@ -360,6 +455,7 @@ UninstallResult uninstallZip(const ModInfo& mod, const GameInfo& game, ModGameTy
         fs::deleteEmptyDir(targetDirs[i]);
     }
 
+    backupSession.finish();
     refCount.save();
     if (!specialRules.save()) {
         result.errorMsg = brls::getStr("other/installer/mhriseReorderFailed");

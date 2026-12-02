@@ -69,6 +69,7 @@ StoreModDetail::StoreModDetail(
 StoreModDetail::~StoreModDetail() {
     brls::Application::getGlobalFocusChangeEvent()->unsubscribe(m_focusChangedSubscription);
     m_stopSource.request_stop();
+    m_bgStopSource.request_stop();
     m_downloadStop.request_stop();
 
     // Explicitly clear screenshot textures to keep RAM usage minimal (especially in Applet Mode)
@@ -412,7 +413,7 @@ void StoreModDetail::loadScreenshots() {
 
 void StoreModDetail::loadScreenshot(int index, const std::string& url) {
     auto provider = StoreProviderRegistry::instance().providerByKey(m_manager.providerKey());
-    auto token = m_stopSource.get_token();
+    auto token = m_bgStopSource.get_token();
 
     ThreadPool::instance().submit([this, index, url, provider](std::stop_token token) {
         auto result = provider->fetchScreenshot(url, token);
@@ -477,7 +478,7 @@ void StoreModDetail::inspectFileStructuresAsync() {
     if (files.empty()) return;
 
     auto provider = StoreProviderRegistry::instance().providerByKey(m_manager.providerKey());
-    auto token = m_stopSource.get_token();
+    auto token = m_bgStopSource.get_token();
     // Cap inspection to first 5 files to stay fast and light on network/RAM
     size_t count = std::min<size_t>(files.size(), 5);
     std::vector<api::mod::StoreFileInfo> snapshot(files.begin(), files.begin() + static_cast<ptrdiff_t>(count));
@@ -665,6 +666,8 @@ void StoreModDetail::startDownload(bool updateMode) {
     size_t fileIdx = std::min(m_manager.selectedFileIndex(), detail.files.size() - 1);
     api::mod::StoreFileInfo targetFile = detail.files[fileIdx];
 
+    // Cancel background screenshot & compatibility probes immediately to free workers, sockets, and Wi-Fi for the download
+    m_bgStopSource.request_stop();
     m_downloadStop = std::stop_source{};
     auto dlToken = m_downloadStop.get_token();
 
@@ -728,14 +731,21 @@ void StoreModDetail::startDownload(bool updateMode) {
 
         auto onProgress = [&, token](size_t total, size_t now) -> bool {
             auto t = Clock::now();
-            bool textUpdate = std::chrono::duration<double>(t - lastTextTime).count() >= 1.0;
-            bool barUpdate = std::chrono::duration<double>(t - lastBarTime).count() >= 0.1;
+            if (static_cast<long long>(now) < lastBytes) {
+                lastBytes = 0;
+                smoothedSpeed = 0;
+                lastProgressTime = t;
+            }
+            bool firstBytes = (now > 0 && lastBytes == 0);
+            bool textUpdate = firstBytes || std::chrono::duration<double>(t - lastTextTime).count() >= 0.75;
+            bool barUpdate = firstBytes || std::chrono::duration<double>(t - lastBarTime).count() >= 0.1;
             size_t effectiveTotal = total > 0 ? total : static_cast<size_t>(expectedFileSize > 0 ? expectedFileSize : 0);
             float pct = effectiveTotal > 0 ? now * 100.0f / effectiveTotal : 0.0f;
 
             if (textUpdate) {
                 double dt = std::chrono::duration<double>(t - lastProgressTime).count();
-                double instant = dt > 0.01 ? (now - lastBytes) / dt : 0;
+                double instant = dt > 0.01 ? (static_cast<double>(now) - static_cast<double>(lastBytes)) / dt : 0;
+                if (instant < 0) instant = 0;
                 constexpr double alpha = 0.3;
                 smoothedSpeed = (smoothedSpeed < 1.0) ? instant : alpha * instant + (1.0 - alpha) * smoothedSpeed;
                 lastBytes = static_cast<long long>(now);

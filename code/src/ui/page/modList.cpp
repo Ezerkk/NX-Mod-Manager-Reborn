@@ -173,7 +173,7 @@ void ModList::toggleModInstall(int index) {
     showModInstallDialog(index);
 }
 
-void ModList::startModInstallTask(int index) {
+void ModList::startModInstallTask(int index, ModInstaller::ConflictPolicy policy) {
     auto& mod = m_modManager.mods()[index];
     bool installing = !mod.isInstalled;
 
@@ -222,19 +222,27 @@ void ModList::startModInstallTask(int index) {
         });
     };
 
-    m_installTask = ThreadPool::instance().submitWaitable([this, index, installing, progressCb, pageToken](std::stop_token token) {
+    m_installTask = ThreadPool::instance().submitWaitable([this, index, installing, policy, progressCb, pageToken](std::stop_token token) {
         using Clock = std::chrono::steady_clock;
         auto startTime = Clock::now();
 
         bool success = false;
         std::string errorMsg, errorFile, conflictMod;
+        int conflictCount = 0;
+        int mergedCount = 0;
+        int skippedCount = 0;
+        int overwrittenCount = 0;
 
         if (installing) {
-            auto result = m_modManager.installMod(index, progressCb, token);
-            success     = result.success;
-            errorMsg    = std::move(result.errorMsg);
-            errorFile   = std::move(result.errorFile);
-            conflictMod = std::move(result.conflictMod);
+            auto result = m_modManager.installMod(index, progressCb, token, policy);
+            success          = result.success;
+            errorMsg         = std::move(result.errorMsg);
+            errorFile        = std::move(result.errorFile);
+            conflictMod      = std::move(result.conflictMod);
+            conflictCount    = result.conflictCount;
+            mergedCount      = result.mergedCount;
+            skippedCount     = result.skippedCount;
+            overwrittenCount = result.overwrittenCount;
         } else {
             auto result = m_modManager.uninstallMod(index, progressCb);
             success     = result.success;
@@ -246,7 +254,7 @@ void ModList::startModInstallTask(int index) {
         std::string elapsed = format::elapsed(elapsedMs);
 
         bool cancelled = token.stop_requested();
-        brls::sync([this, index, installing, success, cancelled, errorMsg = std::move(errorMsg), errorFile = std::move(errorFile), conflictMod = std::move(conflictMod), elapsed, pageToken] {
+        brls::sync([this, index, installing, policy, success, cancelled, errorMsg = std::move(errorMsg), errorFile = std::move(errorFile), conflictMod = std::move(conflictMod), conflictCount, mergedCount, skippedCount, overwrittenCount, elapsed, pageToken] {
             deviceControl::CpuBoost::disable();
             deviceControl::HomeButton::enable();
             if (pageToken.stop_requested()) return;
@@ -255,12 +263,32 @@ void ModList::startModInstallTask(int index) {
                 m_modManager.setInstalled(index, installing);
                 m_gameManager.setHasInstalledMod(m_gameIndex, installing || ModManager::hasInstalledMod(m_modManager.game().dirPath));
                 std::string msg = installing ? brls::getStr("page/modList/installSuccess", elapsed) : brls::getStr("page/modList/uninstallSuccess", elapsed);
+                if (installing) {
+                    if (mergedCount > 0) msg += "\n" + brls::getStr("page/modList/installMergedNote", std::to_string(mergedCount));
+                    if (skippedCount > 0) msg += "\n" + brls::getStr("page/modList/installSkippedNote", std::to_string(skippedCount));
+                    if (overwrittenCount > 0) msg += "\n" + brls::getStr("page/modList/installOverwrittenNote", std::to_string(overwrittenCount));
+                }
                 auto onClose = [this, index] {
                     CustomDialog::close([this, index] {
                         refreshAndFocus(index);
                     });
                 };
                 CustomDialog::show(msg, {{brls::getStr("page/modList/ok"), onClose}}, onClose);
+                return;
+            }
+
+            if (installing && !cancelled && conflictCount > 0 && policy == ModInstaller::ConflictPolicy::Ask) {
+                std::string owner = conflictMod.empty() ? brls::getStr("other/installer/unknownMod") : conflictMod;
+                std::string msg = brls::getStr("page/modList/installConflictChoice", std::to_string(conflictCount), owner, errorFile);
+                CustomDialog::show(msg, {
+                    {brls::getStr("page/modList/cancel"), [] { CustomDialog::close(); }},
+                    {brls::getStr("page/modList/conflictKeepExisting"), [this, index] {
+                        CustomDialog::close([this, index] { startModInstallTask(index, ModInstaller::ConflictPolicy::SkipExisting); });
+                    }},
+                    {brls::getStr("page/modList/conflictOverwriteBackup"), [this, index] {
+                        CustomDialog::close([this, index] { startModInstallTask(index, ModInstaller::ConflictPolicy::OverwriteWithBackup); });
+                    }},
+                });
                 return;
             }
 
@@ -1192,8 +1220,18 @@ void ModList::showUnmanagedModDialog() {
     auto onBack = [this] {
         ScrollDialog::close([this] { Page::popPage(); });
     };
+    auto onKeepActive = [this] {
+        m_modManager.ignoreUnmanagedMods();
+        ScrollDialog::close([this] { submitNextCard(); });
+    };
 
-    ScrollDialog::show(createUnmanagedModBox(), brls::getStr("page/modList/back"), onBack, brls::getStr("page/modList/confirm"), [this] { startUnmanagedModExtraction(); }, onBack);
+    ScrollDialog::show(
+        createUnmanagedModBox(),
+        brls::getStr("page/modList/unmanagedKeepActive"),
+        onKeepActive,
+        brls::getStr("page/modList/unmanagedExtractBtn"),
+        [this] { startUnmanagedModExtraction(); },
+        onBack);
 }
 
 void ModList::startUnmanagedModExtraction() {

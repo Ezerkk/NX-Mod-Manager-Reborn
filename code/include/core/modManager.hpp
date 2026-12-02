@@ -83,6 +83,9 @@ public:
      */
     bool hasUnmanagedMods() const;
 
+    /** @brief Dismiss unmanaged-mod extraction prompt while keeping existing files active on SD */
+    void ignoreUnmanagedMods();
+
     /**
      * @brief 按已生成的 Plan 提取管理器外模组
      * @return 管理器外模组提取结果
@@ -247,7 +250,7 @@ public:
      * @param token 取消令牌
      * @return 模组安装结果
      */
-    ModInstaller::InstallResult installMod(int index, std::function<void(const ModInstaller::Progress&)> progressCb = nullptr, std::stop_token token = {});
+    ModInstaller::InstallResult installMod(int index, std::function<void(const ModInstaller::Progress&)> progressCb = nullptr, std::stop_token token = {}, ModInstaller::ConflictPolicy policy = ModInstaller::ConflictPolicy::Ask);
 
     /**
      * @brief 卸载 mod

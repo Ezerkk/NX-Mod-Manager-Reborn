@@ -554,6 +554,14 @@
     "forceClean": "强制清理",
     "forceCleanDesc": "用于修复安装或卸载模组时因异常中断导致的计数文件损坏问题。\n - 执行后将强制卸载该游戏的所有模组，包括手动安装至 SD 卡的模组，请谨慎操作。\n - 计数文件损坏可能导致冲突检测异常、模组卸载不完整等问题。",
 
-    "storeModNotListed": "该模组未收录在模组商店！"
+    "unmanagedKeepActive": "保持启用",
+    "unmanagedExtractBtn": "导入管理",
+    "storeModNotListed": "该模组未收录在模组商店！",
+    "installConflictChoice": "检测到 {} 个冲突文件，来源：{}\n示例：{}\n\n请选择保留其他模组并继续安装的方式：",
+    "conflictKeepExisting": "保留现有文件",
+    "conflictOverwriteBackup": "备份并覆盖",
+    "installMergedNote": "已自动合并：{} 个文件 (RSTB)",
+    "installSkippedNote": "已跳过并保留现有：{} 个文件",
+    "installOverwrittenNote": "已备份并覆盖：{} 个文件"
   }
 }

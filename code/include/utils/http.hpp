@@ -60,6 +60,8 @@ struct Request {
     std::vector<uint8_t> body;                              // 请求体（原始字节）
     std::stop_token token = {};                             // 取消令牌
     std::function<bool(size_t total, size_t now)> progress; // 进度回调，返回 false 可中断
+    int64_t resumeFromOffset = 0;                           // Optional HTTP Range resume byte offset
+    bool freshConnect = false;                              // Force fresh TCP/TLS connection (skip idle pool)
 };
 
 /** @brief HTTP 响应结果，只描述网络事实，不做业务成功判断 */
@@ -99,5 +101,10 @@ Response requestToMemory(const Request& request);
  * @return HTTP 响应结果
  */
 Response requestStream(const Request& request, const std::function<bool(const uint8_t* data, size_t size)>& onData);
+
+/**
+ * @brief 执行流式请求，并把当前 HTTP 状态码一并交给回调（用于 Range 续传与错误响应拦截）
+ */
+Response requestStreamWithStatus(const Request& request, const std::function<bool(long statusCode, const uint8_t* data, size_t size)>& onData);
 
 } // namespace http

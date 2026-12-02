@@ -554,6 +554,14 @@
     "forceClean": "強制クリーン",
     "forceCleanDesc": "MODのインストールまたはアンインストール中に異常終了が発生したことで破損したカウンターファイルを修復するために使用します。\n - これにより、SDカードに手動でインストールされたMODを含め、このゲームのすべてのMODが強制的にアンインストールされます。ご利用の際はご注意ください。\n - カウンターファイルが破損していると、競合の検出エラーが発生したり、MODのアンインストールが不完全になったりする場合があります。",
 
-    "storeModNotListed": "このMODはMODストアに登録されていません！"
+    "unmanagedKeepActive": "有効のまま続行",
+    "unmanagedExtractBtn": "インポート",
+    "storeModNotListed": "このMODはMODストアに登録されていません！",
+    "installConflictChoice": "競合を検出（{} 件）: {}\n例: {}\n\n他のMODを削除せずにインストールする方法を選択してください:",
+    "conflictKeepExisting": "既存を保持",
+    "conflictOverwriteBackup": "上書き(バックアップ)",
+    "installMergedNote": "自動マージ済み: {} 件 (RSTB)",
+    "installSkippedNote": "競合ファイルを保持: {} 件",
+    "installOverwrittenNote": "バックアップ付きで上書き: {} 件"
   }
 }

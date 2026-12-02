@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cctype>
 #include <condition_variable>
+#include <cstdlib>
 #include <curl/curl.h>
 #include <mutex>
 #include <string>
@@ -19,7 +20,7 @@ namespace http {
 
 // ── 连接复用（堆管理 CURL* 连接池，彻底避免 Switch pthread 退出时 thread_local 析构未执行引发的悬空指针崩溃）──
 
-static constexpr size_t MAX_IDLE_CURL_HANDLES = 4;
+static constexpr size_t MAX_IDLE_CURL_HANDLES = 2; // Cap pooled handles (2 * MAXCONNECTS=2 = max 4 idle BSD sockets)
 
 static CURLSH* g_share = nullptr;
 static std::mutex g_shareMutex[CURL_LOCK_DATA_LAST];
@@ -70,13 +71,14 @@ static void cleanupIdleHandlesLocked() {
 /** @brief RAII guard tracking in-flight HTTP requests and borrowing/returning heap-owned CURL handles */
 struct ActiveRequestGuard {
     CURL* handle = nullptr;
+    bool pooled = true;
 
-    ActiveRequestGuard() {
+    explicit ActiveRequestGuard(bool usePool) : pooled(usePool) {
         {
             std::lock_guard lock(g_httpMutex);
             if (g_suspended || !g_initialized) return;
             ++g_activeRequests;
-            if (!g_idleHandles.empty()) {
+            if (pooled && !g_idleHandles.empty()) {
                 handle = g_idleHandles.back();
                 g_idleHandles.pop_back();
             }
@@ -99,7 +101,7 @@ struct ActiveRequestGuard {
         CURL* toDestroy = nullptr;
         {
             std::lock_guard lock(g_httpMutex);
-            if (!g_suspended && g_initialized && g_idleHandles.size() < MAX_IDLE_CURL_HANDLES) {
+            if (pooled && !g_suspended && g_initialized && g_idleHandles.size() < MAX_IDLE_CURL_HANDLES) {
                 g_idleHandles.push_back(handle);
             } else {
                 toDestroy = handle;
@@ -126,12 +128,12 @@ void init() {
     bool fullRam = (at == AppletType_Application || at == AppletType_SystemApplication);
     if (fullRam) {
         cfg.tcp_rx_buf_max_size = 256 * 1024;
-        cfg.num_bsd_sessions    = 12;
+        cfg.num_bsd_sessions    = 16;
         cfg.sb_efficiency       = 4;
     } else {
         // Enough BSD sessions for 3-hop CDN redirects + parallel API/thumbnail loads in Applet Mode
         cfg.tcp_rx_buf_max_size = 128 * 1024;
-        cfg.num_bsd_sessions    = 8;
+        cfg.num_bsd_sessions    = 12;
         cfg.sb_efficiency       = 2;
     }
     socketInitialize(&cfg);
@@ -202,10 +204,19 @@ std::string escape(const std::string& value) {
 
 constexpr size_t MAX_MEMORY_RESPONSE_BYTES = 16 * 1024 * 1024; // 16 MB hard cap to prevent Switch OOM
 
-/** @brief libcurl 数据回调：把响应体追加到内存 buffer（带安全上限） */
+struct MemoryWriteState {
+    std::vector<uint8_t>* buf;
+    long* statusCode;
+};
+
+/** @brief libcurl 数据回调：把响应体追加到内存 buffer（带安全上限，自动忽略 3xx 重定向页体） */
 static size_t writeMemoryCallback(void* ptr, size_t size, size_t nmemb, void* userdata) {
-    auto* buf = static_cast<std::vector<uint8_t>*>(userdata);
+    auto* state = static_cast<MemoryWriteState*>(userdata);
     auto bytes = size * nmemb;
+    if (state->statusCode && *state->statusCode >= 300 && *state->statusCode < 400) {
+        return bytes; // Ignore redirect HTML bodies
+    }
+    auto* buf = state->buf;
     if (bytes > MAX_MEMORY_RESPONSE_BYTES || buf->size() + bytes > MAX_MEMORY_RESPONSE_BYTES) {
         return 0; // Abort transfer cleanly instead of exhausting Switch RAM
     }
@@ -214,13 +225,20 @@ static size_t writeMemoryCallback(void* ptr, size_t size, size_t nmemb, void* us
 }
 
 struct StreamData {
-    const std::function<bool(const uint8_t* data, size_t size)>* callback; // 流式数据回调
+    const std::function<bool(const uint8_t* data, size_t size)>* callback = nullptr; // 流式数据回调
+    const std::function<bool(long statusCode, const uint8_t* data, size_t size)>* statusCallback = nullptr;
+    long* statusCode = nullptr;
 };
 
-/** @brief libcurl 数据回调：把响应体按块交给调用方 */
+/** @brief libcurl 数据回调：把响应体按块交给调用方（自动忽略 3xx 重定向页体） */
 static size_t writeStreamCallback(void* ptr, size_t size, size_t nmemb, void* userdata) {
     auto* data = static_cast<StreamData*>(userdata);
     auto bytes = size * nmemb;
+    long sc = data->statusCode ? *data->statusCode : 0;
+    if (sc >= 300 && sc < 400) return bytes; // Never write 301/302 redirect HTML into downloaded archive
+    if (data->statusCallback && *data->statusCallback) {
+        return (*data->statusCallback)(sc, static_cast<uint8_t*>(ptr), bytes) ? bytes : 0;
+    }
     if (!data->callback || !*data->callback) return bytes;
     return (*data->callback)(static_cast<uint8_t*>(ptr), bytes) ? bytes : 0;
 }
@@ -248,14 +266,27 @@ static std::string lowerHeaderName(std::string name) {
     return name;
 }
 
-/** @brief libcurl 响应头回调：保存最终响应的 headers */
+struct HeaderState {
+    std::vector<Header>* headers;
+    long* statusCode;
+};
+
+/** @brief libcurl 响应头回调：保存最终响应的 headers 与实时 HTTP 状态码 */
 static size_t headerCallback(void* ptr, size_t size, size_t nmemb, void* userdata) {
-    auto* headers = static_cast<std::vector<Header>*>(userdata);
+    auto* state = static_cast<HeaderState*>(userdata);
     auto bytes = size * nmemb;
     std::string line(static_cast<char*>(ptr), bytes);
 
     if (line.rfind("HTTP/", 0) == 0) {
-        headers->clear(); // 重定向时只保留最后一次响应头
+        state->headers->clear(); // 重定向时只保留最后一次响应头
+        if (state->statusCode) {
+            auto sp = line.find(' ');
+            if (sp != std::string::npos) {
+                *state->statusCode = std::strtol(line.c_str() + sp + 1, nullptr, 10);
+            } else {
+                *state->statusCode = 0;
+            }
+        }
         return bytes;
     }
 
@@ -265,7 +296,7 @@ static size_t headerCallback(void* ptr, size_t size, size_t nmemb, void* userdat
     Header header;
     header.name = lowerHeaderName(line.substr(0, colon));
     header.value = trimHeaderValue(line.substr(colon + 1));
-    if (!header.name.empty()) headers->push_back(std::move(header));
+    if (!header.name.empty()) state->headers->push_back(std::move(header));
 
     return bytes;
 }
@@ -297,30 +328,39 @@ static int cancelCallback(void* userdata, curl_off_t /*dltotal*/, curl_off_t /*d
 // ── 内部实现 ──────────────────────────────────────────
 
 /** @brief 设置所有请求共享的 curl 传输参数 */
-static void setCommonOptions(CURL* curl, std::stop_token* token, bool isMemoryRequest) {
-    // 仅共享 DNS 缓存，限制每线程连接池数量与存活时间，防止 Switch BSD socket / TLS 耗尽。
+static void setCommonOptions(CURL* curl, std::stop_token* token, bool isMemoryRequest, bool freshConnect) {
+    // 仅共享 DNS 缓存，限制连接池数量与存活时间，防止 Switch BSD socket 耗尽或复用失效连接。
     if (g_share) curl_easy_setopt(curl, CURLOPT_SHARE, g_share);
-    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);                  // 多线程必须关闭 SIGALRM 信号
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);                       // 多线程必须关闭 SIGALRM 信号
+    curl_easy_setopt(curl, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);        // 强制 IPv4，避免 Switch AAAA/IPv6 查询卡顿
     curl_easy_setopt(curl, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_1); // Avoid Switch Cloudflare HTTP/2 stream drops
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "NX-Mod-Manager-Reborn/" APP_VERSION);
-    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);            // 自动跟随重定向
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);                  // 自动跟随重定向
     curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 10L);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);            // 跳过 SSL 证书验证
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);            // 跳过主机名验证
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);           // 连接超时 15 秒（适配 3 跳 CDN 重定向）
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);                  // 跳过 SSL 证书验证
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);                  // 跳过主机名验证
     if (isMemoryRequest) {
-        curl_easy_setopt(curl, CURLOPT_TIMEOUT, 60L);              // 内存 API 请求总超时 60 秒
+        curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 12L);
+        curl_easy_setopt(curl, CURLOPT_TIMEOUT, 45L);
+        curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 512L);
+        curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 20L);
+        curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");             // 自动支持 gzip/deflate API 响应
+    } else {
+        curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);             // 快速探测失效的 CDN 边缘节点以便立即重试
+        curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 512L);           // 512 B/s 下限
+        curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 18L);             // 18 秒无进展快速切节点/续传
     }
-    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1024L);        // 低速阈值 1KB/s
-    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 30L);           // 低速持续 30 秒则断开
-    curl_easy_setopt(curl, CURLOPT_MAXCONNECTS, 4L);               // 足够容纳多跳重定向连接，防止反复断连
-    curl_easy_setopt(curl, CURLOPT_MAXAGE_CONN, 45L);              // 45 秒后回收空闲连接，避免休眠后死套接字
+    if (freshConnect) {
+        curl_easy_setopt(curl, CURLOPT_FRESH_CONNECT, 1L);               // 强制新连接，不复用可能已断开的 keep-alive 套接字
+        curl_easy_setopt(curl, CURLOPT_FORBID_REUSE, 1L);                // 传输完成后立即释放 BSD socket
+    }
+    curl_easy_setopt(curl, CURLOPT_MAXCONNECTS, 2L);                     // 每 handle 最多保留 2 连接，避免耗尽 BSD 会话
+    curl_easy_setopt(curl, CURLOPT_MAXAGE_CONN, 20L);                    // 20 秒回收空闲连接，低于多数 CDN keep-alive 超时
     curl_easy_setopt(curl, CURLOPT_TCP_KEEPALIVE, 1L);
-    curl_easy_setopt(curl, CURLOPT_BUFFERSIZE, 128 * 1024L);       // 接收缓冲区 128KB（降低常驻内存）
-    curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");           // 自动支持 gzip 压缩
-    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);                // 启用进度回调（用于取消检测）
-    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, cancelCallback);  // 取消检测回调
-    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, token);               // 传入 stop_token 指针
+    curl_easy_setopt(curl, CURLOPT_BUFFERSIZE, 128 * 1024L);             // 接收缓冲区 128KB
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);                      // 启用进度回调（用于取消检测）
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, cancelCallback);    // 取消检测回调
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, token);                 // 传入 stop_token 指针
 }
 
 /** @brief 将请求头转换为 libcurl 使用的 curl_slist */
@@ -337,8 +377,9 @@ static curl_slist* createHeaders(const std::vector<Header>& requestHeaders) {
 }
 
 /** @brief 执行一次 HTTP 请求，由调用方决定响应体写入内存还是流式回调 */
-static void performRequest(const Request& request, Response& response, void* writeData, size_t (*writeCallback)(void*, size_t, size_t, void*), bool isMemoryRequest) {
-    ActiveRequestGuard guard;
+static void performRequest(const Request& request, Response& response, void* writeData, size_t (*writeCallback)(void*, size_t, size_t, void*), bool isMemoryRequest, long& liveStatusCode) {
+    bool usePool = isMemoryRequest && !request.freshConnect;
+    ActiveRequestGuard guard(usePool);
     CURL* curl = guard.handle;
     if (!curl) {
         response.networkCode = CURLE_FAILED_INIT;
@@ -347,18 +388,24 @@ static void performRequest(const Request& request, Response& response, void* wri
     }
 
     curl_easy_reset(curl);
+    liveStatusCode = 0;
 
     curl_slist* headers = createHeaders(request.headers);
     std::stop_token token = request.token;
     ProgressData progressData{&request.progress, &token};
+    HeaderState headerState{&response.headers, &liveStatusCode};
 
-    setCommonOptions(curl, &token, isMemoryRequest);
+    setCommonOptions(curl, &token, isMemoryRequest, !usePool);
     if (headers) curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
     curl_easy_setopt(curl, CURLOPT_URL, request.url.c_str());
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeCallback);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, writeData);
     curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, headerCallback);
-    curl_easy_setopt(curl, CURLOPT_HEADERDATA, &response.headers);
+    curl_easy_setopt(curl, CURLOPT_HEADERDATA, &headerState);
+
+    if (request.resumeFromOffset > 0) {
+        curl_easy_setopt(curl, CURLOPT_RESUME_FROM_LARGE, static_cast<curl_off_t>(request.resumeFromOffset));
+    }
 
     if (request.progress) {
         curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, progressCallback);
@@ -373,6 +420,9 @@ static void performRequest(const Request& request, Response& response, void* wri
 
     CURLcode res = curl_easy_perform(curl);
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response.statusCode);
+    if (response.statusCode == 0 && liveStatusCode > 0) {
+        response.statusCode = liveStatusCode;
+    }
 
     response.networkCode = static_cast<int>(res);
     response.cancelled = (res == CURLE_ABORTED_BY_CALLBACK && token.stop_requested());
@@ -395,7 +445,7 @@ static bool isRetryableTransientError(const Response& r) {
         r.networkCode == CURLE_PARTIAL_FILE) {
         return true;
     }
-    if (r.networkCode == 0 && (r.statusCode == 429 || r.statusCode == 502 || r.statusCode == 503 || r.statusCode == 504)) {
+    if (r.networkCode == 0 && (r.statusCode == 408 || r.statusCode == 429 || r.statusCode == 500 || r.statusCode == 502 || r.statusCode == 503 || r.statusCode == 504)) {
         return true;
     }
     return false;
@@ -414,22 +464,35 @@ Response requestToMemory(const Request& request) {
     Response response;
     for (int attempt = 0; attempt < 2; ++attempt) {
         response = Response{};
-        performRequest(request, response, &response.body, writeMemoryCallback, true);
+        Request attemptReq = request;
+        if (attempt > 0) attemptReq.freshConnect = true;
+        long liveStatus = 0;
+        MemoryWriteState memState{&response.body, &liveStatus};
+        performRequest(attemptReq, response, &memState, writeMemoryCallback, true, liveStatus);
         if ((response.networkCode == 0 && response.statusCode >= 200 && response.statusCode < 300) ||
             !isRetryableTransientError(response) ||
             request.token.stop_requested() ||
             g_abortAll.load(std::memory_order_relaxed)) {
             break;
         }
-        sleepInterruptibleMs(400, request.token);
+        sleepInterruptibleMs(350, request.token);
     }
     return response;
 }
 
 Response requestStream(const Request& request, const std::function<bool(const uint8_t* data, size_t size)>& onData) {
     Response response;
-    StreamData data{&onData};
-    performRequest(request, response, &data, writeStreamCallback, false);
+    long liveStatus = 0;
+    StreamData data{&onData, nullptr, &liveStatus};
+    performRequest(request, response, &data, writeStreamCallback, false, liveStatus);
+    return response;
+}
+
+Response requestStreamWithStatus(const Request& request, const std::function<bool(long statusCode, const uint8_t* data, size_t size)>& onData) {
+    Response response;
+    long liveStatus = 0;
+    StreamData data{nullptr, &onData, &liveStatus};
+    performRequest(request, response, &data, writeStreamCallback, false, liveStatus);
     return response;
 }
 

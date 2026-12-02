@@ -76,7 +76,7 @@ private:
     void showModInstallDialog(int index);
 
     /** @brief 启动模组安装或卸载任务 */
-    void startModInstallTask(int index);
+    void startModInstallTask(int index, ModInstaller::ConflictPolicy policy = ModInstaller::ConflictPolicy::Ask);
 
     /** @brief 检查当前游戏的 MOD 安装条件 */
     bool checkBeforeModInstall(int index);
