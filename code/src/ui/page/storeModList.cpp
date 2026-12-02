@@ -71,7 +71,7 @@ StoreModList::StoreModList(
     , m_gameVersion(std::move(gameVersion))
     , m_fromModList(fromModList) {
     inflateFromXMLRes("xml/view/page/storeModList.xml");
-    m_manager.setSwitchOnly(Settings::getBool("Store", "switchOnly", false));
+    m_manager.setSwitchOnly(Settings::getBool("Store", "switchOnly", true));
 
     setHeader();
 }
@@ -534,6 +534,7 @@ void StoreModList::setupFilterMenu() {
         brls::getStr("page/storeModList/switchOnlyDesc"));
     switchOnlyItem.setIcon(format::themedIconPath("img/menu/filter"));
     switchOnlyItem.setState([this] { return m_manager.getSwitchOnly(); });
+    switchOnlyItem.setDisableConfirmation(brls::getStr("page/storeModList/switchOnlyDisableWarn"));
     switchOnlyItem.setDisabled([] {
         auto active = StoreProviderRegistry::instance().activeProvider();
         return !active || active->id() != StoreProviderId::GameBanana;
@@ -564,10 +565,19 @@ void StoreModList::setupFilterMenu() {
     resetItem.setIcon(format::themedIconPath("img/menu/restoreTitle"));
     resetItem.setBadge("\uE14A");
     resetItem.setDisabled([this] {
-        return m_manager.getSort() == "latest" && m_manager.getModType().empty();
+        auto active = StoreProviderRegistry::instance().activeProvider();
+        bool isGameBanana = active && active->id() == StoreProviderId::GameBanana;
+        bool switchDefault = !isGameBanana || m_manager.getSwitchOnly();
+        return m_manager.getSort() == "latest" && m_manager.getModType().empty() && switchDefault;
     });
     resetItem.onSelected([this] {
         m_manager.resetFilter();
+        auto active = StoreProviderRegistry::instance().activeProvider();
+        if (active && active->id() == StoreProviderId::GameBanana && !m_manager.getSwitchOnly()) {
+            m_manager.setSwitchOnly(true);
+            Settings::setBool("Store", "switchOnly", true);
+            setHeaderTitle();
+        }
         m_filterDirty = true;
     });
     resetItem.setBack();

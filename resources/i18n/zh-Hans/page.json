@@ -349,7 +349,8 @@
     "resetFilterDesc": "恢复默认排序和筛选条件",
     "switchOnly": "仅显示 Switch 兼容模组",
     "switchOnlyDesc": "隐藏 PC 模组及不含 Switch 结构的压缩包",
-    "switchOnlyTag": "仅限 Switch"
+    "switchOnlyTag": "仅限 Switch",
+    "switchOnlyDisableWarn": "关闭此选项后，PC 模组将与 Switch 模组一起显示。\nPC 模组无法在 Nintendo Switch 上运行。\n\n确定要关闭吗？"
   },
   "storeModDetail": {
     "notInstalled": "本地：未安装",

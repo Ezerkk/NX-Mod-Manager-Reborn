@@ -349,7 +349,8 @@
     "resetFilterDesc": "Restore default sorting and filter settings",
     "switchOnly": "Switch Compatible Only",
     "switchOnlyDesc": "Hide PC mods and archives without Switch structure",
-    "switchOnlyTag": "Switch Only"
+    "switchOnlyTag": "Switch Only",
+    "switchOnlyDisableWarn": "Disabling this option will show PC mods alongside Switch mods.\nPC mods do not work on Nintendo Switch.\n\nAre you sure you want to disable it?"
   },
   "storeModDetail": {
     "notInstalled": "Local: Not Installed",

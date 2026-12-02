@@ -109,5 +109,5 @@ private:
     std::string m_version;
     std::string m_modType;
     std::string m_categoryLabel;
-    bool m_switchOnly = false;
+    bool m_switchOnly = true;
 };

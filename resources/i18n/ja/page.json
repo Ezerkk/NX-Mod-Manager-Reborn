@@ -349,7 +349,8 @@
     "resetFilterDesc": "並べ替えとフィルターの設定をデフォルトに戻す",
     "switchOnly": "Switch対応MODのみ表示",
     "switchOnlyDesc": "PC用MODやSwitch非対応構造のファイルを非表示にする",
-    "switchOnlyTag": "Switchのみ"
+    "switchOnlyTag": "Switchのみ",
+    "switchOnlyDisableWarn": "このオプションを無効にすると、Switch用MODと一緒にPC用MODも表示されます。\nPC用MODはNintendo Switchでは動作しません。\n\n本当に無効にしますか？"
   },
   "storeModDetail": {
     "notInstalled": "ローカル: インストールされていません",
