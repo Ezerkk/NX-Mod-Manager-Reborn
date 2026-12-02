@@ -8,6 +8,7 @@
 #include "core/modInstaller/utils.hpp"
 #include "utils/fsHelper.hpp"
 
+#include <cstdlib>
 #include <fmt/core.h>
 
 namespace {
@@ -52,7 +53,8 @@ namespace {
     }
 
     int bmNumberFromDirName(const std::string& dirName) {
-        return std::stoi(dirName.substr(2));
+        if (dirName.size() <= 2) return 0;
+        return std::atoi(dirName.c_str() + 2);
     }
 
     /**

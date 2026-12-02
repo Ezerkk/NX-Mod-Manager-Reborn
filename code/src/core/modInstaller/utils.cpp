@@ -186,6 +186,7 @@ std::string findConflictModName(const std::string& targetPath, uint32_t conflict
     std::string relDir, fileName;
     if (!isRomfsBin) {
         size_t lastSlash = relFile.rfind('/');
+        if (lastSlash == std::string::npos) return {};
         relDir = relFile.substr(0, lastSlash);
         fileName = relFile.substr(lastSlash + 1);
     }

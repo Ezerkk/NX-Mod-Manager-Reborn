@@ -109,6 +109,7 @@ bool handleDirective(const char* cmd, bool& enabled, int32_t& offsetShift) {
 }
 
 std::string parseHexData(const char* p, size_t len, std::vector<uint8_t>& out) {
+    if (len == 0) return brls::getStr("other/pchtxt/missingData");
     if (len % 2 != 0) return brls::getStr("other/pchtxt/oddLength");
     out.reserve(len / 2);
     for (size_t i = 0; i < len; i += 2) {
@@ -176,6 +177,7 @@ std::vector<uint8_t> generateIPS32(const std::vector<Patch>& patches) {
     buf.insert(buf.end(), header, header + 5);
 
     for (auto& p : patches) {
+        if (p.data.empty() || p.data.size() > 0xFFFF) continue;
         writeBE32(buf, p.offset);
         writeBE16(buf, static_cast<uint16_t>(p.data.size()));
         buf.insert(buf.end(), p.data.begin(), p.data.end());
@@ -219,6 +221,11 @@ PchtxtConverter::Result PchtxtConverter::convert(const void* data, size_t size) 
     auto readLine = [&]() -> bool {
         if (!std::getline(stream, line)) return false;
         if (!line.empty() && line.back() == '\r') line.pop_back();
+        size_t firstNonWs = 0;
+        while (firstNonWs < line.size() && (line[firstNonWs] == ' ' || line[firstNonWs] == '\t')) {
+            ++firstNonWs;
+        }
+        if (firstNonWs > 0) line.erase(0, firstNonWs);
         return true;
     };
 

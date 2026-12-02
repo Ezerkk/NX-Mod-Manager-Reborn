@@ -11,6 +11,7 @@
 #include <borealis/core/i18n.hpp>
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 
 namespace {
 
@@ -95,7 +96,12 @@ ModManager::ModManager(const GameInfo& game)
         info.authorLink  = m_modJson.getString(dirName, "authorLink");
         info.size        = m_modJson.getString(dirName, "size");
         info.isInstalled = m_modJson.getBool(dirName, "installed", false);
-        info.modID       = std::stoi(m_modJson.getString(dirName, "modID", "-1"));
+        {
+            std::string modIdStr = m_modJson.getString(dirName, "modID", "-1");
+            char* endPtr = nullptr;
+            long parsedId = std::strtol(modIdStr.c_str(), &endPtr, 10);
+            info.modID = (endPtr && endPtr != modIdStr.c_str()) ? static_cast<int>(parsedId) : -1;
+        }
         info.fileCrc32   = m_modJson.getString(dirName, "fileCrc32");
         info.dirName     = dirName;
         info.gameVersion = m_modJson.getString(dirName, "gameVersion");

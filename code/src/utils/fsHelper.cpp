@@ -9,6 +9,7 @@
 #include <cctype>
 #include <chrono>
 #include <cstring>
+#include <memory>
 #include <switch.h>
 #include <utility>
 
@@ -319,7 +320,7 @@ int64_t calcDirSize(const FsPath& path, std::stop_token* token) {
     std::vector<std::string> dirStack;
     dirStack.push_back(std::string(path));
 
-    FsDirectoryEntry batch[64];
+    auto batch = std::make_unique<FsDirectoryEntry[]>(64);
 
     while (!dirStack.empty()) {
         if (token && token->stop_requested()) return -1;
@@ -336,7 +337,7 @@ int64_t calcDirSize(const FsPath& path, std::stop_token* token) {
         s64 readCount = 0;
 
         do {
-            rc = fsDirRead(&dir, &readCount, 64, batch);
+            rc = fsDirRead(&dir, &readCount, 64, batch.get());
             if (R_FAILED(rc)) break;
 
             for (s64 i = 0; i < readCount; i++) {
@@ -383,8 +384,8 @@ RemoveResult removeDirContentsWithProgress(const FsPath& path, std::stop_token t
     int fileTotal = 0;
     auto lastUpdate = Clock::now();
 
-    // 栈上缓冲区，每次从目录批量读取最多 64 个条目
-    FsDirectoryEntry batch[64];
+    // 堆上缓冲区，避免 64 * 784 ≈ 50KB 占用线程栈空间
+    auto batch = std::make_unique<FsDirectoryEntry[]>(64);
 
     while (!dirStack.empty()) {
         if (token.stop_requested()) return {RemoveResult::Cancelled, 0, fileTotal, "", ""};
@@ -403,7 +404,7 @@ RemoveResult removeDirContentsWithProgress(const FsPath& path, std::stop_token t
         // 分批读取目录内容，直到 readCount == 0 表示读完
         s64 readCount = 0;
         do {
-            rc = fsDirRead(&dir, &readCount, 64, batch);
+            rc = fsDirRead(&dir, &readCount, 64, batch.get());
             if (R_FAILED(rc)) {
                 fsDirClose(&dir);
                 return {RemoveResult::FsError, 0, fileTotal, curPath, format::resultHex(rc)};

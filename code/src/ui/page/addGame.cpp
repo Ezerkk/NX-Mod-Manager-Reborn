@@ -403,8 +403,10 @@ brls::Box* AddGame::createFirstLaunchBox() {
 
 void AddGame::runFirstLaunchDialog() {
     if (!Settings::getBool("addGame", "firstLaunch", true)) return;
-    brls::sync([this]() {
-        auto onConfirm = [this]() {
+    auto token = m_stopSource.get_token();
+    brls::sync([this, token]() {
+        if (token.stop_requested()) return;
+        auto onConfirm = []() {
             Settings::setBool("addGame", "firstLaunch", false);
             LongPressDialog::close();
         };

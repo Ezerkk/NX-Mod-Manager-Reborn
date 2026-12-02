@@ -3,6 +3,7 @@
  */
 
 #include "core/modInstaller/modFileRefCount.hpp"
+#include <cstdlib>
 
 namespace {
     constexpr const char* refCount = "refCount";
@@ -18,7 +19,7 @@ bool ModFileRefCount::save() {
 
 void ModFileRefCount::increment(const std::string& filePath) {
     std::string val = m_json.getString(refCount, filePath, "0");
-    int count = std::stoi(val) + 1;
+    int count = std::atoi(val.c_str()) + 1;
     m_json.setString(refCount, filePath, std::to_string(count));
 }
 
@@ -26,7 +27,7 @@ bool ModFileRefCount::decrement(const std::string& filePath) {
     std::string val = m_json.getString(refCount, filePath, "");
     if (val.empty()) return true;
 
-    int count = std::stoi(val) - 1;
+    int count = std::atoi(val.c_str()) - 1;
     if (count <= 0) m_json.removeKey(refCount, filePath);
     else m_json.setString(refCount, filePath, std::to_string(count));
     return false;

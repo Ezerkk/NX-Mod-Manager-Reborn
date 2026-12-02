@@ -1,7 +1,7 @@
 /**
  * ArchiveExtractor - Clean-room streaming libarchive extraction implementation (GPL-2.0)
  *
- * Zero C++ exceptions, RAII handle cleanup, 64 KB fixed chunk buffer for Switch
+ * Zero C++ exceptions, RAII handle cleanup, 128 KB fixed chunk buffer for Switch
  * Applet Mode RAM safety, plus automatic Switch layout normalization (ARCropolis,
  * Unreal Engine Switch .pak / Content/Paks, bare Nintendo Switch romfs roots,
  * and multi-variant collision deduplication).
@@ -28,7 +28,7 @@ namespace archiveExtractor {
 
 namespace {
 
-constexpr size_t EXTRACT_CHUNK_BYTES = 64 * 1024;
+constexpr size_t EXTRACT_CHUNK_BYTES = 128 * 1024;
 constexpr const char* SMASH_ULTIMATE_TID = "01006A800016E000";
 
 struct ArchiveReadGuard {
@@ -670,6 +670,14 @@ ExtractResult extractOpenArchive(
     }
 
     std::vector<uint8_t> chunkBuf(EXTRACT_CHUNK_BYTES);
+    std::unordered_set<std::string> createdDirs;
+    createdDirs.insert(destDir);
+    auto ensureDirCached = [&](const std::string& dir) -> bool {
+        if (createdDirs.count(dir) > 0) return true;
+        if (!fs::ensureDir(dir)) return false;
+        createdDirs.insert(dir);
+        return true;
+    };
     struct archive_entry* entry = nullptr;
 
     while (true) {
@@ -723,13 +731,13 @@ ExtractResult extractOpenArchive(
         }
 
         if (isDir) {
-            fs::ensureDir(fullPath);
+            ensureDirCached(fullPath);
             continue;
         }
 
         auto slashPos = fullPath.rfind('/');
         if (slashPos != std::string::npos && slashPos > 0) {
-            if (!fs::ensureDir(fullPath.substr(0, slashPos))) {
+            if (!ensureDirCached(fullPath.substr(0, slashPos))) {
                 result.error = brls::getStr("other/installer/zipExtractFailed");
                 fs::removeDirAll(destDir);
                 return result;

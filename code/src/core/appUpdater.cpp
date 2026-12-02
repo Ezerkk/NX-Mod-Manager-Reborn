@@ -4,9 +4,11 @@
 
 #include "core/appUpdater.hpp"
 #include "common/config.hpp"
+#include "utils/appLog.hpp"
 #include "utils/format.hpp"
 #include <borealis/core/application.hpp>
 #include <cstdio>
+#include <cstring>
 #include <switch.h>
 
 AppUpdater& AppUpdater::instance() {
@@ -41,16 +43,59 @@ api::ApiResult AppUpdater::download(std::stop_token token, std::function<bool(si
 bool AppUpdater::install() {
     std::string nroPath = config::getNroPath();
     std::string tmpPath = std::string(config::appUpdateDir) + "temp/update.nro";
+    if (nroPath.empty()) {
+        appLog::error("Updater", "Cannot install update: empty NRO path");
+        return false;
+    }
+
+    // Validate downloaded update.nro before touching the existing NRO:
+    // must be >= 64 KB and carry valid Switch NRO magic "NRO0" at offset 0x10.
+    std::FILE* fp = std::fopen(tmpPath.c_str(), "rb");
+    if (!fp) {
+        appLog::error("Updater", "Downloaded update file missing: " + tmpPath);
+        return false;
+    }
+    bool validNro = false;
+    if (std::fseek(fp, 0, SEEK_END) == 0) {
+        long sz = std::ftell(fp);
+        if (sz >= 64 * 1024 && std::fseek(fp, 0x10, SEEK_SET) == 0) {
+            char magic[4] = {};
+            if (std::fread(magic, 1, 4, fp) == 4 && std::memcmp(magic, "NRO0", 4) == 0) {
+                validNro = true;
+            }
+        }
+    }
+    std::fclose(fp);
+    if (!validNro) {
+        appLog::error("Updater", "Invalid NRO header/size in downloaded update; keeping existing NRO");
+        std::remove(tmpPath.c_str());
+        return false;
+    }
 
     // 释放 romfs 挂载，解除对运行中 NRO 文件的读句柄锁定
     romfsExit();
 
-    // 替换原文件（FAT 文件系统 rename 不能覆盖，需要先删）
-    std::remove(nroPath.c_str());
+    // 原子备份替换：先备份旧 NRO 为 .bak，替换失败时立即恢复，避免丢失原应用
+    std::string bakPath = nroPath + ".bak";
+    std::remove(bakPath.c_str());
+    bool backedUp = (std::rename(nroPath.c_str(), bakPath.c_str()) == 0);
+    if (!backedUp) {
+        std::remove(nroPath.c_str());
+    }
+
     if (std::rename(tmpPath.c_str(), nroPath.c_str()) != 0) {
+        appLog::error("Updater", "Failed to move update.nro into place; restoring backup");
+        if (backedUp) {
+            std::rename(bakPath.c_str(), nroPath.c_str());
+        }
         std::remove(tmpPath.c_str());
         return false;
     }
+
+    if (backedUp) {
+        std::remove(bakPath.c_str());
+    }
+    appLog::info("Updater", "Update installed cleanly to " + nroPath);
     return true;
 }
 

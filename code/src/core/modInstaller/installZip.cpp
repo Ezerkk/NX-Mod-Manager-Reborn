@@ -25,12 +25,24 @@ struct ZipModFile {
     bool skip = false;        // CRC 匹配后标记跳过，不需复制
 };
 
+bool endsWithIgnoreCasePchtxt(const std::string& p) {
+    if (p.size() < 7) return false;
+    static constexpr const char* kSuf = ".pchtxt";
+    size_t off = p.size() - 7;
+    for (size_t k = 0; k < 7; ++k) {
+        char c = p[off + k];
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        if (c != kSuf[k]) return false;
+    }
+    return true;
+}
+
 std::vector<ZipModFile> buildModFileList(const std::vector<ZipEntry>& files, const std::string& tid) {
     std::vector<ZipModFile> modFiles;
     for (const auto& entry : files) {
         if (utils::hasDotPathSegment(entry.path)) continue;
 
-        if (utils::endsWith(entry.path, pchtxtExt)) {
+        if (endsWithIgnoreCasePchtxt(entry.path)) {
             modFiles.push_back({&entry, {}});
         } else {
             std::string target = utils::buildTargetPath(entry.path, tid);

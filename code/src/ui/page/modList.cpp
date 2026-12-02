@@ -765,7 +765,7 @@ void ModList::setupEditMenu() {
 void ModList::forceClean() {
     auto onConfirm = [this] {
         deviceControl::HomeButton::disable();
-        ProgressDialog::show(brls::getStr("page/modList/forceCleanProgress"), {}, nullptr);
+        ProgressDialog::show(brls::getStr("page/modList/forceCleanProgress"), {}, [] {});
 
         m_installStop = std::stop_source{};
         auto installToken = m_installStop.get_token();
@@ -782,7 +782,7 @@ void ModList::forceClean() {
                     } else {
                         ProgressDialog::setLeftText(fileNameStr);
                         ProgressDialog::setRightText(std::to_string(deleted) + " / " + std::to_string(total));
-                        ProgressDialog::setMainProgress(deleted * 100.0f / total);
+                        if (total > 0) ProgressDialog::setMainProgress(deleted * 100.0f / total);
                     }
                 });
             });
@@ -892,29 +892,35 @@ void ModList::deleteModFromList() {
 void ModList::startDeleteMod(int idx) {
     bool lastMod = m_modManager.mods().size() == 1;
     std::string gameDirPath = m_gameManager.games()[m_gameIndex].dirPath;
+    auto pageToken = m_stopSource.get_token();
 
     deviceControl::HomeButton::disable();
     ProgressDialog::show(brls::getStr("page/modList/deletingMod"), {}, [] {});
 
-    m_installTask = ThreadPool::instance().submitWaitable([this, idx, lastMod, gameDirPath](std::stop_token) {
-        auto result = m_modManager.deleteModContents(idx, [](int deleted, int total, const char* fileName) {
+    m_installTask = ThreadPool::instance().submitWaitable([this, idx, lastMod, gameDirPath, pageToken](std::stop_token) {
+        auto result = m_modManager.deleteModContents(idx, [pageToken](int deleted, int total, const char* fileName) {
             std::string fileNameStr = fileName ? fileName : "";
             bool scanning = (fileName == nullptr);
             brls::sync([=] {
+                if (pageToken.stop_requested()) return;
                 if (scanning) {
                     ProgressDialog::setRightText("0 / " + std::to_string(total));
                 } else {
                     ProgressDialog::setLeftText(fileNameStr);
                     ProgressDialog::setRightText(std::to_string(deleted) + " / " + std::to_string(total));
-                    ProgressDialog::setMainProgress(deleted * 100.0f / total);
+                    if (total > 0) ProgressDialog::setMainProgress(deleted * 100.0f / total);
                 }
             });
         });
 
         // 等待一段时间，避免因删除太快，导致进度框快速切换，视觉闪烁
-        for (int i = 0; i < 30; i++) svcSleepThread(10000000ULL);  // 10ms × 30 = 300ms
+        for (int i = 0; i < 30 && !pageToken.stop_requested(); i++) svcSleepThread(10000000ULL);  // 10ms × 30 = 300ms
 
-        brls::sync([this, idx, lastMod, gameDirPath, result] {
+        brls::sync([this, idx, lastMod, gameDirPath, result, pageToken] {
+            if (pageToken.stop_requested()) {
+                deviceControl::HomeButton::enable();
+                return;
+            }
             if (result.status != fs::RemoveResult::Completed) {
                 deviceControl::HomeButton::enable();
                 CustomDialog::show(brls::getStr("page/modList/deleteModFailed", result.errorPath, result.deletedCount, result.totalCount, result.errorCode), {{brls::getStr("page/modList/ok"), [] { CustomDialog::close(); }}});
@@ -931,8 +937,9 @@ void ModList::startDeleteMod(int idx) {
                 newFocus = std::min(idx, static_cast<int>(m_modManager.mods().size()) - 1);
             }
 
-            ProgressDialog::close([this, lastMod, newFocus] {
+            ProgressDialog::close([this, lastMod, newFocus, pageToken] {
                 deviceControl::HomeButton::enable();
+                if (pageToken.stop_requested()) return;
                 if (lastMod) Page::popPage();
                 else refreshAndFocus(newFocus);
             });

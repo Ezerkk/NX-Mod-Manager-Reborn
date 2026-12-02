@@ -156,6 +156,7 @@ void StoreModDetail::onLayout() {
 
 void StoreModDetail::popFromDetail(int popCount) {
     auto* pageHost = dynamic_cast<PageHost*>(getParent());
+    if (!pageHost) return;
     auto* previousPage = pageHost->getPreviousPage();
     auto anim = PageAnimType::SlideFromRight;
     if (popCount == 1 && dynamic_cast<StoreModList*>(previousPage)) anim = PageAnimType::None;
@@ -1018,6 +1019,7 @@ void StoreModDetail::showCompleteDialog(const std::string& message) {
         {brls::getStr("page/storeModDetail/continueBrowse"), [] { CustomDialog::close(); }},
         {brls::getStr(backKey), [this, fromModList] {
             auto* pageHost = dynamic_cast<PageHost*>(getParent());
+            if (!pageHost) { CustomDialog::close(); return; }
             int popCount = static_cast<int>(pageHost->getPageCount()) - (fromModList ? 2 : 1);
             CustomDialog::close([this, popCount] { popFromDetail(popCount); });
         }},

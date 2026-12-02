@@ -156,7 +156,7 @@ void GameManager::sortByModCount(bool ascending) {
     auto cache = strSort::buildCache(m_games, &GameInfo::displayName);
     std::sort(m_games.begin(), m_games.end(), [ascending, &cache](const GameInfo& a, const GameInfo& b) {
         if (a.isFavorite != b.isFavorite) return a.isFavorite > b.isFavorite;
-        int ca = std::stoi(a.modCount), cb = std::stoi(b.modCount);
+        int ca = std::atoi(a.modCount.c_str()), cb = std::atoi(b.modCount.c_str());
         if (ca != cb) return ascending ? (ca < cb) : (ca > cb);
         return strSort::compareByCache(cache, a.displayName, b.displayName);
     });
@@ -164,16 +164,18 @@ void GameManager::sortByModCount(bool ascending) {
 
 void GameManager::sortByRecentPlay(bool ascending) {
     auto& tids = getInstalledTids();
+    std::unordered_map<uint64_t, int> tidRank;
+    tidRank.reserve(tids.size());
+    for (int i = 0; i < static_cast<int>(tids.size()); i++) {
+        tidRank.emplace(tids[i], i);
+    }
     auto cache = strSort::buildCache(m_games, &GameInfo::displayName);
-    std::sort(m_games.begin(), m_games.end(), [&tids, ascending, &cache](const GameInfo& a, const GameInfo& b) {
+    std::sort(m_games.begin(), m_games.end(), [&tidRank, ascending, &cache](const GameInfo& a, const GameInfo& b) {
         if (a.isFavorite != b.isFavorite) return a.isFavorite > b.isFavorite;
-        int posA = INT_MAX, posB = INT_MAX;
-        for (int i = 0; i < static_cast<int>(tids.size()); i++) {
-            if (tids[i] == a.appId) { posA = i; break; }
-        }
-        for (int i = 0; i < static_cast<int>(tids.size()); i++) {
-            if (tids[i] == b.appId) { posB = i; break; }
-        }
+        auto itA = tidRank.find(a.appId);
+        auto itB = tidRank.find(b.appId);
+        int posA = (itA != tidRank.end()) ? itA->second : INT_MAX;
+        int posB = (itB != tidRank.end()) ? itB->second : INT_MAX;
         if (posA != posB) return ascending ? (posA < posB) : (posA > posB);
         return strSort::compareByCache(cache, a.displayName, b.displayName);
     });
@@ -379,7 +381,7 @@ std::string GameManager::addGame(size_t installedIdx, int modCount, int iconId) 
     int existing = findByAppId(appId);
     if (existing >= 0) {
         m_games[existing].isInstalled = true;
-        int old = std::stoi(m_games[existing].modCount);
+        int old = std::atoi(m_games[existing].modCount.c_str());
         std::string newCount = std::to_string(old + modCount);
         m_games[existing].modCount = newCount;
         installed.modCount = newCount;  // 同步到已安装列表，供添加页面显示
@@ -446,9 +448,10 @@ std::string GameManager::addNewGameFromStore(const std::string& gameTid, const s
 
 std::string GameManager::addExistingGameFromStore(const std::string& dirPath) {
     int idx = findByDirPath(dirPath);
+    if (idx < 0) return dirPath;
     auto& game = m_games[idx];
     game.isInstalled = isGameInstalled(game.appId);
-    int old = std::stoi(game.modCount);
+    int old = std::atoi(game.modCount.c_str());
     setModCount(idx, old + 1);
     return game.dirPath;
 }
@@ -459,7 +462,7 @@ std::string GameManager::addGameByTid(const std::string& tid, int modCount) {
     int existing = findByAppId(appId);
     if (existing >= 0) {
         m_games[existing].isInstalled = isGameInstalled(appId);
-        int old = std::stoi(m_games[existing].modCount);
+        int old = std::atoi(m_games[existing].modCount.c_str());
         m_games[existing].modCount = std::to_string(old + modCount);
         return m_games[existing].dirPath;
     }

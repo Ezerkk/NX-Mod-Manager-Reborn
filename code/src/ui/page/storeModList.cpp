@@ -435,7 +435,7 @@ bool StoreModList::handleBackOrResetSearch() {
     } else {
         Audio::instance()->play(SoundEffect::Enter);
         auto* pageHost = dynamic_cast<PageHost*>(getParent());
-        auto* previousPage = pageHost->getPreviousPage();
+        auto* previousPage = pageHost ? pageHost->getPreviousPage() : nullptr;
         if (dynamic_cast<StoreGameList*>(previousPage)) Page::popPage();
         else Page::popPage(PageAnimType::SlideFromRight);
     }

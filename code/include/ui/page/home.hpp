@@ -12,7 +12,6 @@
 #include "ui/core/shellState.hpp"
 #include "ui/view/contextMenu.hpp"
 #include "ui/view/recyclingGrid.hpp"
-#include "utils/async.hpp"
 #include "utils/imageDecoder.hpp"
 #include <any>
 #include <atomic>
@@ -41,14 +40,11 @@ public:
 
 private:
     GameManager m_gameManager;                           // 游戏数据管理
+    std::stop_source m_pageStopSource;                   // 页面级后台任务与同步回调取消令牌
     std::stop_source m_startupStopSource;                // 启动更新检查与源同步取消令牌
     std::stop_source m_updateStopSource;                 // 更新下载取消令牌
     std::stop_source m_collectLogsStopSource;            // 收集日志取消令牌
-    util::AsyncFurture<void> m_nacpLoader;                // 异步 NACP 加载任务
-    util::AsyncFurture<void> m_clearTask;                 // 异步清空中转站任务
-    util::AsyncFurture<void> m_deleteGameTask;            // 异步删除项目任务
-    util::AsyncFurture<void> m_deleteIconCacheTask;       // 异步删除图标缓存任务
-    util::AsyncFurture<void> m_resetTask;                 // 异步重置状态任务
+    std::stop_source m_clearStopSource;                  // 清空中转站取消令牌
     brls::VoidEvent::Subscription m_windowSizeChangedSubscription; // 窗口尺寸事件订阅
     bool m_windowSizeSubscribed = false;                 // 是否仍处于窗口尺寸事件订阅状态
     std::atomic<int> m_focusedIndex{0};                   // 当前焦点索引（后台线程读，主线程写）

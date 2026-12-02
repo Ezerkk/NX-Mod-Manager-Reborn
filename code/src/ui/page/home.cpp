@@ -47,14 +47,11 @@ Home::Home() {
 }
 
 Home::~Home() {
+    m_pageStopSource.request_stop();
     m_startupStopSource.request_stop();
     m_updateStopSource.request_stop();
     m_collectLogsStopSource.request_stop();
-    m_nacpLoader.request_stop();
-    m_clearTask.request_stop();
-    m_deleteGameTask.request_stop();
-    m_deleteIconCacheTask.request_stop();
-    m_resetTask.request_stop();
+    m_clearStopSource.request_stop();
 
     if (m_windowSizeSubscribed) {
         brls::Application::getWindowSizeChangedEvent()->unsubscribe(m_windowSizeChangedSubscription);
@@ -132,11 +129,15 @@ void Home::showEmptyHint() {
 }
 
 void Home::onResume() {
+    auto pageToken = m_pageStopSource.get_token();
+
     // 清理 ModList 返回后留下的空项目
     std::string pendingCleanupPath = m_gameManager.consumePendingCleanup();
     if (!pendingCleanupPath.empty()) {
-        brls::sync([this, pendingCleanupPath] {
+        brls::sync([this, pendingCleanupPath, pageToken] {
+            if (pageToken.stop_requested()) return;
             int cleanupIdx = m_gameManager.findByDirPath(pendingCleanupPath);
+            if (cleanupIdx < 0 || cleanupIdx >= static_cast<int>(m_gameManager.games().size())) return;
             int iconId = m_gameManager.games()[cleanupIdx].iconId;
             if (m_gameManager.cleanupGame(cleanupIdx) && iconId > 0) brls::TextureCache::instance().removeCache(iconId);
             if (m_gameManager.games().empty()) {
@@ -155,8 +156,10 @@ void Home::onResume() {
     std::string pendingFocusPath = m_gameManager.consumePendingFocusPath();
     if (pendingFocusPath.empty()) return;
 
-    brls::sync([this, pendingFocusPath] {
+    brls::sync([this, pendingFocusPath, pageToken] {
+        if (pageToken.stop_requested()) return;
         int newIdx = m_gameManager.findByDirPath(pendingFocusPath);
+        if (newIdx < 0 || newIdx >= static_cast<int>(m_gameManager.games().size())) return;
         if (m_grid->getVisibility() == brls::Visibility::GONE) {
             m_grid->setVisibility(brls::Visibility::VISIBLE);
             m_noModHint->setVisibility(brls::Visibility::GONE);
@@ -208,6 +211,7 @@ void Home::toggleSort() {
 void Home::toggleFavorite() {
     if (m_gameManager.games().empty()) return;
     int idx = m_focusedIndex.load();
+    if (idx < 0 || idx >= static_cast<int>(m_gameManager.games().size())) return;
     auto& game = m_gameManager.games()[idx];
     uint64_t targetAppId = game.appId;
 
@@ -216,6 +220,7 @@ void Home::toggleFavorite() {
 
     // 找到目标游戏排序后的新位置
     int newIdx = m_gameManager.findByAppId(targetAppId);
+    if (newIdx < 0) newIdx = 0;
 
     m_grid->setDefaultCellFocus(newIdx);
     m_grid->reloadData();
@@ -242,22 +247,23 @@ std::any Home::fetchGameDisplayName(std::stop_token token) {
 }
 
 void Home::checkFetchedGameDisplayName(std::any result) {
-    auto r = std::any_cast<api::game::NameResult>(result);
-    if (!r.success) {
-        CustomDialog::show(r.error, {{brls::getStr("page/home/ok"), [] { CustomDialog::close(); }}});
+    auto* r = std::any_cast<api::game::NameResult>(&result);
+    if (!r) return;
+    if (!r->success) {
+        CustomDialog::show(r->error, {{brls::getStr("page/home/ok"), [] { CustomDialog::close(); }}});
         return;
     }
 
-    auto onConfirm = [this, name = r.name] {
+    auto onConfirm = [this, name = r->name] {
         applyGameDisplayName(m_focusedIndex.load(), name);
     };
-    auto onEdit = [this, name = r.name] {
+    auto onEdit = [this, name = r->name] {
         std::string editedName = keyboard::showText(brls::getStr("page/home/confirmGameName"), brls::getStr("page/home/confirmGameName"), name, 64);
         if (editedName.empty()) return;
         applyGameDisplayName(m_focusedIndex.load(), editedName);
     };
 
-    CustomDialog::show(brls::getStr("page/home/confirmNameMsg", r.name), {
+    CustomDialog::show(brls::getStr("page/home/confirmNameMsg", r->name), {
         {brls::getStr("view/dialog/cancel"), [] { CustomDialog::close(); }},
         {brls::getStr("view/dialog/confirm"), [onConfirm] { CustomDialog::close(onConfirm); }},
         {brls::getStr("page/home/editBtn"), [onEdit] { CustomDialog::close(onEdit); }},
@@ -265,18 +271,19 @@ void Home::checkFetchedGameDisplayName(std::any result) {
 }
 
 void Home::checkFetchedVersionHistory(std::any result) {
-    auto r = std::any_cast<api::app::VersionHistoryResult>(std::move(result));
-    if (!r.success) {
-        CustomDialog::show(r.error, {{brls::getStr("page/home/ok"), [] { CustomDialog::close(); }}});
+    auto* r = std::any_cast<api::app::VersionHistoryResult>(&result);
+    if (!r) return;
+    if (!r->success) {
+        CustomDialog::show(r->error, {{brls::getStr("page/home/ok"), [] { CustomDialog::close(); }}});
         return;
     }
 
-    if (r.list.empty()) {
+    if (r->list.empty()) {
         CustomDialog::show(brls::getStr("page/home/versionHistoryEmpty"), {{brls::getStr("page/home/ok"), [] { CustomDialog::close(); }}});
         return;
     }
 
-    Page::pushPage(new VersionHistory(std::move(r.list)));
+    Page::pushPage(new VersionHistory(std::move(r->list)));
 }
 
 void Home::resetGameDisplayName() {
@@ -347,6 +354,7 @@ void Home::removeGame() {
 
 void Home::deleteGame() {
     int idx = m_focusedIndex.load();
+    if (idx < 0 || idx >= static_cast<int>(m_gameManager.games().size())) return;
     auto& game = m_gameManager.games()[idx];
 
     if (ModManager::hasInstalledMod(game.dirPath)) {
@@ -357,12 +365,14 @@ void Home::deleteGame() {
     auto onConfirmDelete = [this, idx] {
         deviceControl::HomeButton::disable();
         ProgressDialog::show(brls::getStr("page/home/deletingGame"), {}, [] {});
+        auto pageToken = m_pageStopSource.get_token();
 
-        m_deleteGameTask = util::async([this, idx] {
-            auto result = m_gameManager.deleteGameContents(idx, [](int deleted, int total, const char* fileName) {
+        ThreadPool::instance().submit([this, idx](std::stop_token token) {
+            auto result = m_gameManager.deleteGameContents(idx, [token](int deleted, int total, const char* fileName) {
                 std::string fileNameStr = fileName ? fileName : "";
                 bool scanning = (fileName == nullptr);
                 brls::sync([=] {
+                    if (token.stop_requested()) return;
                     if (scanning) {
                         ProgressDialog::setLeftText("");
                         ProgressDialog::setRightText("0 / " + std::to_string(total));
@@ -370,15 +380,19 @@ void Home::deleteGame() {
                     } else {
                         ProgressDialog::setLeftText(fileNameStr);
                         ProgressDialog::setRightText(std::to_string(deleted) + " / " + std::to_string(total));
-                        ProgressDialog::setMainProgress(deleted * 100.0f / total);
+                        if (total > 0) ProgressDialog::setMainProgress(deleted * 100.0f / total);
                     }
                 });
             });
 
             // 等待一段时间，避免因删除太快，导致进度框快速切换，视觉闪烁
-            for (int i = 0; i < 30; i++) svcSleepThread(10000000ULL);  // 10ms × 30 = 300ms
+            for (int i = 0; i < 30 && !token.stop_requested(); i++) svcSleepThread(10000000ULL);  // 10ms × 30 = 300ms
 
-            brls::sync([this, idx, result] {
+            brls::sync([this, idx, result, token] {
+                if (token.stop_requested()) {
+                    deviceControl::HomeButton::enable();
+                    return;
+                }
                 if (result.removeResult.status != fs::RemoveResult::Completed) {
                     m_gameManager.setModCount(idx, result.remainingModCount);
                     m_grid->reloadItem(idx);
@@ -387,10 +401,11 @@ void Home::deleteGame() {
                     return;
                 }
 
-                ProgressDialog::close([this, idx] {
+                ProgressDialog::close([this, idx, token] {
+                    deviceControl::HomeButton::enable();
+                    if (token.stop_requested() || idx < 0 || idx >= static_cast<int>(m_gameManager.games().size())) return;
                     int iconId = m_gameManager.games()[idx].iconId;
                     if (m_gameManager.deleteGame(idx) && iconId > 0) brls::TextureCache::instance().removeCache(iconId);
-                    deviceControl::HomeButton::enable();
 
                     if (m_gameManager.games().empty()) {
                         showEmptyHint();
@@ -402,7 +417,7 @@ void Home::deleteGame() {
                     }
                 });
             });
-        });
+        }, pageToken);
     };
     
     CustomDialog::show(brls::getStr("page/home/deleteConfirm"), {
@@ -414,29 +429,35 @@ void Home::deleteGame() {
 
 void Home::clearTransit() {
     auto onConfirmClear = [this] {
-        auto onCancel = [this] { m_clearTask.request_stop(); };
+        m_clearStopSource.request_stop();
+        m_clearStopSource = std::stop_source{};
+        auto clearToken = m_clearStopSource.get_token();
+        auto pageToken = m_pageStopSource.get_token();
+        auto onCancel = [this] { m_clearStopSource.request_stop(); };
         ProgressDialog::show(brls::getStr("page/home/clearingTransit"), {{brls::getStr("view/dialog/cancel"), onCancel}}, onCancel);
 
-        m_clearTask = util::async([this](std::stop_token token) {
-            auto result = m_gameManager.clearTransit(token, [](int deleted, int total, const char* fileName) {
+        ThreadPool::instance().submit([this, pageToken](std::stop_token token) {
+            auto result = m_gameManager.clearTransit(token, [pageToken](int deleted, int total, const char* fileName) {
                 std::string fileNameStr = fileName ? fileName : "";
                 bool scanning = (fileName == nullptr);
                 brls::sync([=] {
+                    if (pageToken.stop_requested()) return;
                     if (scanning) {
                         ProgressDialog::setRightText("0 / " + std::to_string(total));
                     } else {
                         ProgressDialog::setLeftText(fileNameStr);
                         ProgressDialog::setRightText(std::to_string(deleted) + " / " + std::to_string(total));
-                        ProgressDialog::setMainProgress(deleted * 100.0f / total);
+                        if (total > 0) ProgressDialog::setMainProgress(deleted * 100.0f / total);
                     }
                 });
             });
 
             // 等待一段时间，避免因清理的太快，导致进度框快速切换，视觉闪烁
-            for (int i = 0; i < 30 && !token.stop_requested(); i++) svcSleepThread(10000000ULL);  // 10ms × 30 = 300ms
+            for (int i = 0; i < 30 && !token.stop_requested() && !pageToken.stop_requested(); i++) svcSleepThread(10000000ULL);  // 10ms × 30 = 300ms
 
             // 任务完成，显示结果
-            brls::sync([result] {
+            brls::sync([result, pageToken] {
+                if (pageToken.stop_requested()) return;
                 std::string msg;
                 switch (result.status) {
                     case fs::RemoveResult::Completed:
@@ -451,7 +472,7 @@ void Home::clearTransit() {
                 }
                 CustomDialog::show(msg, {{brls::getStr("page/home/ok"), [] { CustomDialog::close(); }}});
             });
-        });
+        }, clearToken);
     };
 
     CustomDialog::show(brls::getStr("page/home/clearConfirm"), {
@@ -466,15 +487,17 @@ void Home::deleteIconCache() {
         deviceControl::HomeButton::disable();
         deviceControl::CpuBoost::enableFastLoad();
         CustomDialog::show(brls::getStr("page/home/deletingIconCache"), {}, [] {});
+        auto pageToken = m_pageStopSource.get_token();
 
-        m_deleteIconCacheTask = util::async([](std::stop_token) {
+        ThreadPool::instance().submit([](std::stop_token token) {
             StoreGameIconCache::deleteCache();
-            brls::sync([] {
+            brls::sync([token] {
                 deviceControl::CpuBoost::disable();
                 deviceControl::HomeButton::enable();
+                if (token.stop_requested()) return;
                 CustomDialog::show(brls::getStr("page/home/deleteIconCacheComplete"), {{brls::getStr("page/home/ok"), [] { CustomDialog::close(); }}});
             });
-        });
+        }, pageToken);
     };
 
     CustomDialog::show(brls::getStr("page/home/deleteIconCacheConfirm"), {
@@ -533,24 +556,27 @@ brls::Box* Home::createResetStateBox() {
 void Home::resetState() {
     auto onConfirm = [this] {
         deviceControl::HomeButton::disable();
-        ProgressDialog::show(brls::getStr("page/home/resetting"), {}, nullptr);
+        ProgressDialog::show(brls::getStr("page/home/resetting"), {}, [] {});
+        auto pageToken = m_pageStopSource.get_token();
 
-        m_resetTask = util::async([this](std::stop_token) {
-            m_gameManager.resetState([](int current, int total, const std::string& name) {
+        ThreadPool::instance().submit([this](std::stop_token token) {
+            m_gameManager.resetState([token](int current, int total, const std::string& name) {
                 brls::sync([=] {
+                    if (token.stop_requested()) return;
                     ProgressDialog::setLeftText(name);
                     ProgressDialog::setRightText(std::to_string(current) + " / " + std::to_string(total));
                     if (total > 0) ProgressDialog::setMainProgress(current * 100.0f / total);
                 });
             });
 
-            for (int i = 0; i < 30; i++) svcSleepThread(10000000ULL);  // 300ms 防闪烁
+            for (int i = 0; i < 30 && !token.stop_requested(); i++) svcSleepThread(10000000ULL);  // 300ms 防闪烁
 
-            brls::sync([] {
+            brls::sync([token] {
                 deviceControl::HomeButton::enable();
+                if (token.stop_requested()) return;
                 CustomDialog::show(brls::getStr("page/home/resetComplete"), {{brls::getStr("page/home/ok"), [] { CustomDialog::close(); }}});
             });
-        });
+        }, pageToken);
     };
 
     LongPressDialog::show(createResetStateBox(), brls::getStr("page/home/resetStateBtn"), 3.0f, onConfirm, [] { LongPressDialog::close(); });
@@ -907,8 +933,11 @@ void Home::submitNextCard() {
     }
 
     uint64_t appId = games[gameIdx].appId;
-    m_nacpLoader = util::async([this, appId](std::stop_token token) {
+    auto pageToken = m_pageStopSource.get_token();
+    ThreadPool::instance().submit([this, appId](std::stop_token token) {
+        if (token.stop_requested()) return;
         auto meta = m_gameManager.fetchMetadataByAppId(appId);
+        if (token.stop_requested()) return;
         auto image = imageDecoder::decodeJpeg(meta.icon.data(), meta.icon.size());
         std::string name = std::move(meta.name);
         std::string version = std::move(meta.version);
@@ -917,7 +946,7 @@ void Home::submitNextCard() {
         FrameQueue::enqueue(token, [this, appId, name = std::move(name), version = std::move(version), image = std::move(image)]() mutable {
             applyCard(appId, std::move(name), std::move(version), std::move(image));
         });
-    });
+    }, pageToken);
 }
 
 int Home::loadGameIcon(uint64_t appId, const imageDecoder::DecodedImage& image) {
