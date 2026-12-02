@@ -172,6 +172,33 @@ struct CrashReportEntry {
     time_t mtime = 0;
 };
 
+std::string formatTimeT(time_t tt) {
+    if (tt <= 0) return "unknown-date";
+    std::tm tmBuf{};
+    localtime_r(&tt, &tmBuf);
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d:%02d",
+                  tmBuf.tm_year + 1900, tmBuf.tm_mon + 1, tmBuf.tm_mday,
+                  tmBuf.tm_hour, tmBuf.tm_min, tmBuf.tm_sec);
+    return std::string(buf);
+}
+
+std::string peekCrashResultLine(const std::string& path) {
+    std::FILE* fp = std::fopen(path.c_str(), "rb");
+    if (!fp) return "";
+    char buf[512];
+    size_t n = std::fread(buf, 1, sizeof(buf) - 1, fp);
+    std::fclose(fp);
+    buf[n] = '\0';
+    const char* p = std::strstr(buf, "Result:");
+    if (!p) return "";
+    p += 7;
+    while (*p == ' ' || *p == '\t') ++p;
+    const char* end = p;
+    while (*end && *end != '\r' && *end != '\n') ++end;
+    return std::string(p, static_cast<size_t>(end - p));
+}
+
 std::vector<CrashReportEntry> findNewestCrashReports(int maxCount) {
     std::vector<CrashReportEntry> out;
     static const char* kCrashDir = "/atmosphere/crash_reports";
@@ -367,7 +394,11 @@ CollectResult collectDiagnosticBundle(const std::string& extraContext) {
             std::string dst = crashExportDir + "/" + cr.name;
             if (copyFileStream(cr.fullPath, dst)) {
                 res.copiedCrashReports++;
-                exportedFiles.push_back("crash_reports/" + cr.name);
+                std::string label = "crash_reports/" + cr.name + " (" + formatTimeT(cr.mtime);
+                std::string resultLine = peekCrashResultLine(cr.fullPath);
+                if (!resultLine.empty()) label += " | Result: " + resultLine;
+                label += ")";
+                exportedFiles.push_back(std::move(label));
             }
         }
     }

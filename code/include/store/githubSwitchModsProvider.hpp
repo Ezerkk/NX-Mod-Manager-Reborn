@@ -142,6 +142,7 @@ private:
     StoreProviderId m_providerId;
 
     mutable std::mutex m_mutex;
+    std::mutex m_fetchMutex; // Single-flight guard preventing concurrent GitHub tree fetches & SD cache write races
     bool m_indexLoaded = false;
     bool m_forceIndexRefresh = false;
     std::chrono::steady_clock::time_point m_lastIndexCheck{};

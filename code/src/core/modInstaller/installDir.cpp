@@ -211,9 +211,11 @@ InstallResult installFromDir(const ModInfo& mod, const GameInfo& game, ModGameTy
         }
 
         int64_t diskCrc = crc::fromFile(file.targetPath.c_str(), buf.crc, crcBufSize, &token);
+        if (token.stop_requested()) return result;
         if (diskCrc < 0) continue;
 
         int64_t srcCrc = crc::fromFile(file.sourcePath.c_str(), buf.crc, crcBufSize, &token);
+        if (token.stop_requested()) return result;
         if (srcCrc >= 0 && static_cast<uint32_t>(srcCrc) == static_cast<uint32_t>(diskCrc)) {
             file.action = FileAction::SkipIdentical;
             ++copiedFiles;

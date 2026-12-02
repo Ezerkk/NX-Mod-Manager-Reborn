@@ -200,6 +200,9 @@ void TidMapCache::ensureLoaded(std::stop_token token) {
 
     if (!api::utils::isOk(resp) || resp.body.empty()) {
         appLog::warn("TidMap", "Remote tid_map.json fetch failed (HTTP " + std::to_string(resp.statusCode) + ")");
+        // Allow retry after 60s instead of locking out for the full 15-minute refresh interval
+        std::lock_guard lock(m_mutex);
+        m_lastRemoteCheck = std::chrono::steady_clock::now() - REMOTE_SYNC_INTERVAL + std::chrono::seconds(60);
         return;
     }
 

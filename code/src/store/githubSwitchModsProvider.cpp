@@ -500,6 +500,22 @@ bool GitHubSwitchModsProvider::ensureIndexLoaded(
     std::stop_token token,
     std::string& outError) {
 
+    // Fast path: index already loaded and fresh (no network mutex contention)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        auto now = std::chrono::steady_clock::now();
+        if (m_indexLoaded && !m_forceIndexRefresh && (now - m_lastIndexCheck) < TREE_REFRESH_INTERVAL) {
+            return true;
+        }
+    }
+
+    if (token.stop_requested()) return false;
+
+    // Single-flight lock: prevents concurrent fetchCategories() + fetchModList()
+    // from firing duplicate GitHub API requests and racing on SD cache writes
+    std::lock_guard<std::mutex> fetchLock(m_fetchMutex);
+    if (token.stop_requested()) return false;
+
     auto now = std::chrono::steady_clock::now();
     bool alreadyLoaded = false;
     bool forceRefresh = false;
@@ -511,8 +527,6 @@ bool GitHubSwitchModsProvider::ensureIndexLoaded(
             return true;
         }
     }
-
-    if (token.stop_requested()) return false;
 
     TidMapCache::instance().ensureLoaded(token);
     if (token.stop_requested()) return false;

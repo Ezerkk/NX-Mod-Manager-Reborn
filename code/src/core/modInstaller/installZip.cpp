@@ -133,6 +133,7 @@ InstallResult installFromZip(const ModInfo& mod, const GameInfo& game, ModGameTy
         }
 
         int64_t diskCrc = crc::fromFile(modFiles[i].targetPath.c_str(), buf.crc, crcBufSize, &token);
+        if (token.stop_requested()) return result;
         if (diskCrc < 0) continue;
 
         if (static_cast<uint32_t>(diskCrc) == modFiles[i].entry->crc32) {
