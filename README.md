@@ -25,9 +25,9 @@ O **NX Mod Manager Reborn** é um fork mantido por **Ezerkk** focado em restaura
 - **Mods Gráficos & Patches de Switch via GitHub (`GitHubSwitchModsProvider`)**:
   - **Gráficos Switch (`cucholix/NX-IPS-romfs-compilation`, MIT)**: mais de 220 jogos de Nintendo Switch com mods gráficos IPS/RomFS (resolução, sombras, draw distance, filtragem anisotrópica) criados pela comunidade (`cucholix`, `ECLIPSE00074`, `MasaGratoR`, `theboy181`, `Fl4sh_`, `StevensND`, `Hazerou`, `KeatonTheBot`), incluindo suporte a arquivos `.rar` multi-parte e `.pchtxt`.
   - **Patches Switch (`theboy181/switch-ptchtxt-mods`)**: patches `.pchtxt` de 60/120 FPS, resolução, ultrawide e ajustes visuais por versão do jogo, convertidos automaticamente para IPS32 ao instalar.
-- **Loja de Cheats via GitHub (`GitHubCheatsProvider`)**:
-  - Seletor direto na aba de Loja (`Y` ou menu `X`) para alternar entre **Mods (GameBanana)**, **Gráficos Switch (cucholix)**, **Patches Switch (theboy181)** e **Cheats (GitHub)**.
-  - Busca cheats por Title ID / Build ID diretamente de repositórios comunitários públicos no GitHub (como `HamletDuFromage/switch-cheats-db`).
+- **Loja de Cheats via GitHub (`GitHubCheatsProvider` · `CostelaCNX/switch-cheats-db`)**:
+  - Seletor direto na aba de Loja (`Y` ou menu `X`) para alternar entre **Mods (GameBanana)**, **Gráficos Switch (cucholix)**, **Patches Switch (theboy181)** e **Cheats (CostelaCNX)**.
+  - Consulta diretamente a base pública [`CostelaCNX/switch-cheats-db`](https://github.com/CostelaCNX/switch-cheats-db) (mantida por **CostelaBR**, atualizada diariamente via GitHub Actions), com suporte completo a **Gameplay Cheats (`cheats/`)**, **60FPS / Gráficos (`cheats_gfx/`)** e **GBAtemp Cheats (`cheats_gbatemp/`)**, expiração automática de cache em memória e atualização imediata pelo botão **Atualizar Fontes**.
 - **Extração universal de arquivos (`libarchive`)**:
   - Download em streaming direto para o cartão SD (sem carregar arquivos grandes na RAM) com suporte a cancelamento e sanitização de nomes FAT32.
   - Suporte a `.zip`, `.rar` e `.7z`, conectando automaticamente ao detector inteligente de estrutura, verificador de conflitos CRC32 e conversor `pchtxt` → IPS do `NX-Mod-Manager`.
@@ -46,6 +46,7 @@ Este fork só existe graças ao trabalho incrível da comunidade open-source de 
 | **Projeto Base** | [**TOM-BadEN**](https://github.com/TOM-BadEN) | [NX-Mod-Manager](https://github.com/TOM-BadEN/NX-Mod-Manager) — Interface Borealis/deko3d, gerenciador LayeredFS local, CRC32, conversor `pchtxt`→IPS, MTP/FTP |
 | **Referência GameBanana** | [**PoloNX**](https://github.com/PoloNX) | [SimpleModDownloader](https://github.com/PoloNX/SimpleModDownloader) — Referência de endpoints da API pública do GameBanana, validação de estrutura e fluxo de extração |
 | **Inspiração de Estrutura** | [**nadrino**](https://github.com/nadrino) | [SimpleModManager](https://github.com/nadrino/SimpleModManager) — Referência de organização de diretórios de mods no Switch |
+| **Fonte de Cheats Switch** | [**CostelaBR / CostelaCNX**](https://github.com/CostelaCNX) | [switch-cheats-db](https://github.com/CostelaCNX/switch-cheats-db) — Base pública de cheats para Nintendo Switch atualizada diariamente (`cheats/`, `cheats_gfx/`, `cheats_gbatemp/`), também creditando **HamletDuFromage**, **CheatSlips**, **ChanseyIsTheBest**, **GBAtemp** e autores da comunidade |
 | **Fonte Gráficos Switch (MIT)** | [**cucholix**](https://github.com/cucholix) & comunidade | [NX-IPS-romfs-compilation](https://github.com/cucholix/NX-IPS-romfs-compilation) — Compilação de mods gráficos IPS/RomFS para Switch (créditos a **ECLIPSE00074**, **MasaGratoR**, **theboy181**, **Fl4sh_**, **StevensND**, **Hazerou**, **KeatonTheBot** e colaboradores) |
 | **Fonte Patches Switch** | [**theboy181**](https://github.com/theboy181) | [switch-ptchtxt-mods](https://github.com/theboy181/switch-ptchtxt-mods) — Patches `.pchtxt` de FPS, resolução e gráficos para Nintendo Switch |
 

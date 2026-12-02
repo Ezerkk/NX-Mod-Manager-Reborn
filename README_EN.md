@@ -24,9 +24,9 @@
 - **Switch Graphics & Patches Stores (GitHub)**:
   - **Switch Graphics (`cucholix/NX-IPS-romfs-compilation`, MIT License)**: 220+ Nintendo Switch IPS/RomFS graphics, resolution, shadow, and LOD mods compiled by `cucholix` with full credit to `ECLIPSE00074`, `MasaGratoR`, `theboy181`, `Fl4sh_`, `StevensND`, `Hazerou`, `KeatonTheBot` & contributors, including multi-volume `.rar` and `.pchtxt` support.
   - **Switch Patches (`theboy181/switch-ptchtxt-mods`)**: per-game-version `.pchtxt` patches (60/120 FPS, resolution, ultrawide, visual tweaks) automatically converted to IPS32 on install.
-- **Online Cheats Store (GitHub)**:
-  - Switch between **Mods (GameBanana)**, **Switch Graphics (cucholix)**, **Switch Patches (theboy181)**, and **Cheats (GitHub)** directly inside the Store tab (`Y` or `X` menu).
-  - Fetches cheats organized by Title ID and Build ID from public GitHub repositories (e.g., `HamletDuFromage/switch-cheats-db`).
+- **Online Cheats Store (GitHub · `CostelaCNX/switch-cheats-db`)**:
+  - Switch between **Mods (GameBanana)**, **Switch Graphics (cucholix)**, **Switch Patches (theboy181)**, and **Cheats (CostelaCNX)** directly inside the Store tab (`Y` or `X` menu).
+  - Fetches cheats organized by Title ID and Build ID directly from [`CostelaCNX/switch-cheats-db`](https://github.com/CostelaCNX/switch-cheats-db) (maintained by **CostelaBR**, updated daily via GitHub Actions), supporting **Gameplay Cheats (`cheats/`)**, **60FPS / Graphics (`cheats_gfx/`)**, and **GBAtemp Cheats (`cheats_gbatemp/`)**, with automatic RAM cache expiry and on-demand refresh via **Refresh Sources**.
 - **Universal Download & Extraction Pipeline**:
   - Streams downloads directly to the SD card (never buffers entire mods in RAM) with progress reporting, cancellation, and FAT32 filename sanitization.
   - Extracts `.zip`, `.rar`, and `.7z` archives via `libarchive` and feeds them directly into `NX-Mod-Manager`'s smart structure detector, CRC32 conflict checker, and automatic `pchtxt`-to-IPS converter.
@@ -43,6 +43,7 @@
 | **Original Base Project** | [**TOM-BadEN**](https://github.com/TOM-BadEN) | [NX-Mod-Manager](https://github.com/TOM-BadEN/NX-Mod-Manager) — Borealis/deko3d UI, local LayeredFS manager, CRC32 conflict detection, `pchtxt`-to-IPS converter, MTP/FTP |
 | **GameBanana Reference** | [**PoloNX**](https://github.com/PoloNX) | [SimpleModDownloader](https://github.com/PoloNX/SimpleModDownloader) — Reference for GameBanana public API endpoints, mod structure inspection & extraction flow |
 | **Directory Organization Inspiration** | [**nadrino**](https://github.com/nadrino) | [SimpleModManager](https://github.com/nadrino/SimpleModManager) — Mod folder organization inspiration |
+| **Switch Cheats Source** | [**CostelaBR / CostelaCNX**](https://github.com/CostelaCNX) | [switch-cheats-db](https://github.com/CostelaCNX/switch-cheats-db) — Daily-updated Nintendo Switch cheats database (`cheats/`, `cheats_gfx/`, `cheats_gbatemp/`), also crediting **HamletDuFromage**, **CheatSlips**, **ChanseyIsTheBest**, **GBAtemp** & community cheat authors |
 | **Switch Graphics Source (MIT)** | [**cucholix**](https://github.com/cucholix) & community | [NX-IPS-romfs-compilation](https://github.com/cucholix/NX-IPS-romfs-compilation) — Nintendo Switch IPS/RomFS graphics mods compilation (crediting **ECLIPSE00074**, **MasaGratoR**, **theboy181**, **Fl4sh_**, **StevensND**, **Hazerou**, **KeatonTheBot** & contributors) |
 | **Switch Patches Source** | [**theboy181**](https://github.com/theboy181) | [switch-ptchtxt-mods](https://github.com/theboy181/switch-ptchtxt-mods) — Nintendo Switch FPS, resolution & graphics `.pchtxt` patches |
 

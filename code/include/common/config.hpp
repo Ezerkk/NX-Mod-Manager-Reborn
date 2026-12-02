@@ -55,8 +55,9 @@ namespace config {
     constexpr const char* tidMapUrl              = "https://raw.githubusercontent.com/Ezerkk/NX-Mod-Manager-Reborn/main/data/tid_map.json";
     constexpr const char* cucholixTidsUrl        = "https://raw.githubusercontent.com/Ezerkk/NX-Mod-Manager-Reborn/main/data/cucholix_tids.json";
     constexpr const char* githubReleasesApiUrl   = "https://api.github.com/repos/Ezerkk/NX-Mod-Manager-Reborn/releases";
-    constexpr const char* cheatsDbRepo           = "HamletDuFromage/switch-cheats-db";
+    constexpr const char* cheatsDbRepo           = "CostelaCNX/switch-cheats-db";
     constexpr const char* cheatsDbBranch         = "master";
+    constexpr const char* cheatsDbGithubUrl      = "https://github.com/CostelaCNX/switch-cheats-db";
     constexpr const char* cucholixRepo           = "cucholix/NX-IPS-romfs-compilation";
     constexpr const char* cucholixBranch         = "main";
     constexpr const char* cucholixGithubUrl      = "https://github.com/cucholix/NX-IPS-romfs-compilation";

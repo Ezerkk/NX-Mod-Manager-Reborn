@@ -1,6 +1,8 @@
 /**
  * GitHubCheatsProvider - Clean-room GitHub Switch Cheats provider implementation (GPL-2.0)
  *
+ * Defaults to CostelaCNX/switch-cheats-db (maintained by CostelaBR with daily automated
+ * updates combining HamletDuFromage, CheatSlips, GBAtemp, and NX-60FPS-RES-GFX-Cheats).
  * Uses raw.githubusercontent.com CDN (no GitHub REST API 60/hr rate limit for standard
  * switch-cheats-db lookups) with yyjson, zero C++ exceptions, and strict RAM caps for
  * Nintendo Switch Full-RAM and Applet Mode stability.
@@ -27,8 +29,9 @@
 
 namespace {
 
-constexpr size_t MAX_CHEAT_JSON_BYTES = 2 * 1024 * 1024; // 2 MB RAM cap per per-TID cheat JSON
-constexpr size_t MAX_CACHE_ENTRIES = 4;                  // Tiny LRU cache for Applet Mode safety
+constexpr size_t MAX_CHEAT_JSON_BYTES = 2 * 1024 * 1024;  // 2 MB RAM cap per per-TID cheat JSON
+constexpr size_t MAX_CACHE_TOTAL_BYTES = 4 * 1024 * 1024; // 4 MB total cache cap for Applet Mode safety
+constexpr size_t MAX_CACHE_ENTRIES = 8;                   // Fits versions + 3 cheat dirs for active game
 constexpr auto CHEAT_CACHE_TTL = std::chrono::minutes(10); // Auto-expire cached cheat JSONs after 10 min
 constexpr size_t MAX_PREVIEW_CHEAT_TITLES = 60;
 
@@ -82,10 +85,26 @@ bool isValidBuildIdKey(const std::string& key) {
     return true;
 }
 
+bool isValidSourceDir(const std::string& dir) {
+    return dir == "cheats" || dir == "cheats_gfx" || dir == "cheats_gbatemp";
+}
+
+const char* sourceDirPrefix(const std::string& dir) {
+    if (dir == "cheats_gfx") return "[60FPS/GFX] ";
+    if (dir == "cheats_gbatemp") return "[GBAtemp] ";
+    return "[Cheats] ";
+}
+
+const char* sourceDirCategory(const std::string& dir) {
+    if (dir == "cheats_gfx") return "60FPS / Graphics";
+    if (dir == "cheats_gbatemp") return "GBAtemp Cheats";
+    return "Gameplay Cheats";
+}
+
 struct ParsedExternalId {
     bool valid = false;
     bool isRawTxt = false;
-    std::string sourceDir; // "cheats" or "cheats_gfx"
+    std::string sourceDir; // "cheats", "cheats_gfx", or "cheats_gbatemp"
     std::string tidUpper;
     std::string buildId;
     std::string rawUrl;
@@ -113,7 +132,7 @@ ParsedExternalId parseExternalId(const std::string& ext) {
     out.sourceDir = kind;
     out.tidUpper = toUpperCopy(ext.substr(p1 + 1, p2 - p1 - 1));
     out.buildId = toUpperCopy(ext.substr(p2 + 1));
-    out.valid = (out.sourceDir == "cheats" || out.sourceDir == "cheats_gfx") &&
+    out.valid = isValidSourceDir(out.sourceDir) &&
                 !out.tidUpper.empty() && !out.buildId.empty();
     return out;
 }
@@ -228,6 +247,10 @@ bool GitHubCheatsProvider::fetchRawJsonCached(
         for (auto it = m_jsonCache.begin(); it != m_jsonCache.end(); ) {
             if (it->key == cacheKey) {
                 if ((now - it->fetchedAt) < CHEAT_CACHE_TTL) {
+                    if (it->notFound) {
+                        outHttpStatus = 404;
+                        return false;
+                    }
                     outBody = it->body;
                     outHttpStatus = 200;
                     return true;
@@ -240,36 +263,67 @@ bool GitHubCheatsProvider::fetchRawJsonCached(
     }
 
     std::string url = "https://raw.githubusercontent.com/" + getRepo() + "/" + getBranch() + "/" + relPath;
-    http::Request req;
-    req.method = http::Method::Get;
-    req.url = url;
-    req.token = token;
-    req.headers = {{"Accept", "application/json"}};
-
     std::string buffer;
     bool overflow = false;
-    auto resp = http::requestStream(req, [&](const uint8_t* data, size_t size) -> bool {
-        if (buffer.size() + size > MAX_CHEAT_JSON_BYTES) {
-            overflow = true;
-            return false;
-        }
-        buffer.append(reinterpret_cast<const char*>(data), size);
-        return true;
-    });
+    http::Response resp;
 
-    outHttpStatus = resp.statusCode;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        if (token.stop_requested()) return false;
+        buffer.clear();
+        overflow = false;
+
+        http::Request req;
+        req.method = http::Method::Get;
+        req.url = url;
+        req.token = token;
+        req.freshConnect = (attempt > 0);
+        req.headers = {{"Accept", "application/json"}};
+
+        resp = http::requestStream(req, [&](const uint8_t* data, size_t size) -> bool {
+            if (buffer.size() + size > MAX_CHEAT_JSON_BYTES) {
+                overflow = true;
+                return false;
+            }
+            buffer.append(reinterpret_cast<const char*>(data), size);
+            return true;
+        });
+
+        outHttpStatus = resp.statusCode;
+        if (overflow || resp.cancelled || api::utils::isOk(resp) || resp.statusCode == 404) {
+            break;
+        }
+        // Only retry transient transport/socket failures (statusCode == 0)
+        if (resp.statusCode != 0) {
+            break;
+        }
+    }
+
+    auto storeCacheEntry = [&](CachedJsonEntry entry) {
+        std::lock_guard<std::mutex> lock(m_cacheMutex);
+        for (auto it = m_jsonCache.begin(); it != m_jsonCache.end(); ) {
+            if (it->key == entry.key) it = m_jsonCache.erase(it);
+            else ++it;
+        }
+        size_t totalBytes = entry.body.size();
+        for (const auto& existing : m_jsonCache) totalBytes += existing.body.size();
+        while (!m_jsonCache.empty() &&
+               (m_jsonCache.size() >= MAX_CACHE_ENTRIES || totalBytes > MAX_CACHE_TOTAL_BYTES)) {
+            totalBytes -= m_jsonCache.front().body.size();
+            m_jsonCache.erase(m_jsonCache.begin());
+        }
+        m_jsonCache.push_back(std::move(entry));
+    };
+
+    if (outHttpStatus == 404 && !resp.cancelled) {
+        storeCacheEntry({cacheKey, "", true, std::chrono::steady_clock::now()});
+        return false;
+    }
+
     if (overflow || resp.cancelled || !api::utils::isOk(resp) || buffer.empty()) {
         return false;
     }
 
-    {
-        std::lock_guard<std::mutex> lock(m_cacheMutex);
-        if (m_jsonCache.size() >= MAX_CACHE_ENTRIES) {
-            m_jsonCache.erase(m_jsonCache.begin());
-        }
-        m_jsonCache.push_back({cacheKey, buffer, std::chrono::steady_clock::now()});
-    }
-
+    storeCacheEntry({cacheKey, buffer, false, std::chrono::steady_clock::now()});
     outBody = std::move(buffer);
     return true;
 }
@@ -338,6 +392,7 @@ api::game::GameListResult GitHubCheatsProvider::fetchGameList(
 
     std::vector<api::game::GameList> allGames;
     std::unordered_set<std::string> seenTids;
+    std::string sourceBadge = (getRepo() == config::cheatsDbRepo) ? "CostelaCNX Cheats" : "GitHub Cheats";
 
     // 1. Add locally installed Switch titles first
     if (filter != StoreGameFilter::NotInstalled) {
@@ -354,7 +409,7 @@ api::game::GameListResult GitHubCheatsProvider::fetchGameList(
             item.gameTid = tid;
             item.gameName = !meta.name.empty() ? meta.name : (!nameEn.empty() ? nameEn : (mapped ? mapped->name : tid));
             item.modCount = 0;
-            item.lastUpdate = "GitHub Cheats";
+            item.lastUpdate = sourceBadge;
             item.installed = true;
             // Keep isPending = true so StoreGameList's icon loader loads NACP icons and renders cards normally
             allGames.push_back(std::move(item));
@@ -374,7 +429,7 @@ api::game::GameListResult GitHubCheatsProvider::fetchGameList(
             item.gameTid = tid;
             item.gameName = entry.name;
             item.modCount = 0;
-            item.lastUpdate = "GitHub Cheats";
+            item.lastUpdate = sourceBadge;
             item.installed = isInstalled;
             allGames.push_back(std::move(item));
         }
@@ -455,6 +510,7 @@ StoreCategoryListResult GitHubCheatsProvider::fetchCategories(
     result.categories = {
         {"cheats", "Gameplay Cheats"},
         {"cheats_gfx", "60FPS / Graphics"},
+        {"cheats_gbatemp", "GBAtemp Cheats"},
     };
     return result;
 }
@@ -473,13 +529,17 @@ api::mod::ModListResult GitHubCheatsProvider::fetchModList(
 
     std::vector<std::pair<std::string, std::string>> sources;
     if (query.categoryId.empty() || query.categoryId == "cheats") {
-        sources.emplace_back("cheats", "Gameplay Cheats");
+        sources.emplace_back("cheats", sourceDirCategory("cheats"));
     }
     if (query.categoryId.empty() || query.categoryId == "cheats_gfx") {
-        sources.emplace_back("cheats_gfx", "60FPS / Graphics");
+        sources.emplace_back("cheats_gfx", sourceDirCategory("cheats_gfx"));
+    }
+    if (query.categoryId.empty() || query.categoryId == "cheats_gbatemp") {
+        sources.emplace_back("cheats_gbatemp", sourceDirCategory("cheats_gbatemp"));
     }
 
     std::vector<api::mod::ModList> allEntries;
+    std::unordered_set<std::string> seenPrimarySignatures;
     bool anyNetworkSuccess = false;
     bool anyNotFound = false;
     std::string kwLower = toLowerCopy(query.keyword);
@@ -512,12 +572,21 @@ api::mod::ModListResult GitHubCheatsProvider::fetchModList(
                 auto serialized = serializeBuildObject(val);
                 if (serialized.cheatTitles.empty()) continue;
 
+                std::string sig = bidUpper + ":" + serialized.fingerprint;
+                if (sourceDir == "cheats") {
+                    seenPrimarySignatures.insert(sig);
+                } else if (sourceDir == "cheats_gbatemp" && query.categoryId.empty() &&
+                           seenPrimarySignatures.count(sig) > 0) {
+                    // Avoid redundant identical entries when browsing "All"; still shown in GBAtemp filter
+                    continue;
+                }
+
                 auto verIt = versionMap.find(bidUpper);
                 std::string verHint = (verIt != versionMap.end()) ? verIt->second : bidUpper.substr(0, 8);
 
                 std::string extId = sourceDir + "|" + result.gameTid + "|" + bidUpper;
-                std::string prefix = (sourceDir == "cheats_gfx") ? "[60FPS/GFX] " : "[Cheats] ";
-                std::string modName = prefix + bidUpper + " (" + std::to_string(serialized.cheatTitles.size()) + ")";
+                std::string modName = std::string(sourceDirPrefix(sourceDir)) + bidUpper +
+                                      " (" + std::to_string(serialized.cheatTitles.size()) + ")";
 
                 if (!kwLower.empty()) {
                     bool match = (toLowerCopy(bidUpper).find(kwLower) != std::string::npos) ||
@@ -554,7 +623,9 @@ api::mod::ModListResult GitHubCheatsProvider::fetchModList(
     }
 
     // Fallback for custom third-party GitHub repos organized as cheats/<TID>/<BUILD_ID>.txt
-    if (allEntries.empty() && !anyNetworkSuccess && anyNotFound && query.categoryId != "cheats_gfx") {
+    if (allEntries.empty() && !anyNetworkSuccess && anyNotFound &&
+        getRepo() != config::cheatsDbRepo &&
+        (query.categoryId.empty() || query.categoryId == "cheats")) {
         std::string apiUrl = "https://api.github.com/repos/" + getRepo() + "/contents/cheats/" + result.gameTid + "?ref=" + getBranch();
         http::Request req;
         req.method = http::Method::Get;
@@ -754,9 +825,9 @@ api::mod::ModDetailResult GitHubCheatsProvider::fetchModDetail(
     std::string verHint = (verIt != versionMap.end()) ? verIt->second : parsed.buildId.substr(0, 8);
     bool isGfx = (parsed.sourceDir == "cheats_gfx");
 
-    d.modName = std::string(isGfx ? "[60FPS/GFX] " : "[Cheats] ") + parsed.buildId;
+    d.modName = std::string(sourceDirPrefix(parsed.sourceDir)) + parsed.buildId;
     d.modType = isGfx ? "performance" : "cheat";
-    d.categoryName = isGfx ? "60FPS / Graphics" : "Gameplay Cheats";
+    d.categoryName = sourceDirCategory(parsed.sourceDir);
     d.modVersion = std::to_string(serialized.cheatTitles.size()) + " codes";
     d.gameVersion = verHint;
     d.fileSize = static_cast<int64_t>(serialized.txtContent.size());
@@ -766,6 +837,7 @@ api::mod::ModDetailResult GitHubCheatsProvider::fetchModDetail(
     std::string desc = "Title ID: " + parsed.tidUpper +
                        "\nBuild ID: " + parsed.buildId +
                        "\nGame Version: " + verHint +
+                       "\nSource: " + getRepo() + " (" + parsed.sourceDir + ")" +
                        "\nInstall Path: /atmosphere/contents/" + parsed.tidUpper + "/cheats/" + parsed.buildId + ".txt" +
                        "\n\nIncluded Codes (" + std::to_string(serialized.cheatTitles.size()) + "):\n";
 
@@ -926,7 +998,7 @@ api::mod::ModUpdateCheckResult GitHubCheatsProvider::checkModUpdates(
     }
 
     std::string tidUpper = toUpperCopy(gameTid);
-    const char* dirs[] = {"cheats", "cheats_gfx"};
+    const char* dirs[] = {"cheats", "cheats_gfx", "cheats_gbatemp"};
     for (const char* sourceDir : dirs) {
         if (token.stop_requested()) return result;
         std::string jsonBody;

@@ -2,9 +2,12 @@
  * GitHubCheatsProvider - Public GitHub Switch cheats database provider (GPL-2.0)
  *
  * Fetches Nintendo Switch Atmosphere cheats by Title ID and Build ID directly from
- * public GitHub repositories (default: HamletDuFromage/switch-cheats-db), supporting
- * both Gameplay Cheats (cheats/<TID>.json) and 60FPS/Graphics Cheats (cheats_gfx/<TID>.json),
- * plus custom repositories storing raw <BUILD_ID>.txt files under cheats/<TID>/.
+ * public GitHub repositories (default: CostelaCNX/switch-cheats-db, maintained by
+ * CostelaBR with daily automated updates combining HamletDuFromage, CheatSlips,
+ * GBAtemp, and NX-60FPS-RES-GFX-Cheats), supporting Gameplay Cheats (cheats/<TID>.json),
+ * 60FPS/Graphics Cheats (cheats_gfx/<TID>.json), and GBAtemp Cheats
+ * (cheats_gbatemp/<TID>.json), plus custom repositories storing raw <BUILD_ID>.txt
+ * files under cheats/<TID>/.
  */
 
 #pragma once
@@ -80,6 +83,7 @@ private:
     struct CachedJsonEntry {
         std::string key;
         std::string body;
+        bool notFound = false;
         std::chrono::steady_clock::time_point fetchedAt{};
     };
 
@@ -93,5 +97,5 @@ private:
     std::unordered_map<std::string, std::string> fetchBuildVersionMap(const std::string& tidUpper, std::stop_token token);
 
     std::mutex m_cacheMutex;
-    std::vector<CachedJsonEntry> m_jsonCache; // Max 4 entries for Applet Mode RAM safety
+    std::vector<CachedJsonEntry> m_jsonCache; // Bounded RAM LRU cache for Applet Mode safety
 };
