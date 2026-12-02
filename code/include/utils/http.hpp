@@ -17,6 +17,9 @@ namespace http {
 /** @brief libcurl 全局初始化（必须在单线程环境下调用） */
 void init();
 
+/** @brief Configure Switch BSD socket pool for HTTP (Full-RAM vs Applet Mode safe) */
+void initSocketPool();
+
 /** @brief libcurl 全局清理 */
 void cleanup();
 

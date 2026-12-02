@@ -120,7 +120,7 @@ struct ActiveRequestGuard {
 
 // ── 初始化与清理 ──────────────────────────────────────────
 
-void init() {
+void initSocketPool() {
     // Configure BSD sockets according to memory mode (Full-RAM vs Applet Mode)
     socketExit();
     SocketInitConfig cfg = *(socketGetDefaultInitConfig());
@@ -137,6 +137,10 @@ void init() {
         cfg.sb_efficiency       = 2;
     }
     socketInitialize(&cfg);
+}
+
+void init() {
+    initSocketPool();
 
     curl_global_init(CURL_GLOBAL_DEFAULT);
 

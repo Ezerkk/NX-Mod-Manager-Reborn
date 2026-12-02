@@ -6,6 +6,7 @@
 #pragma once
 
 #include "api/app.hpp"
+#include <atomic>
 #include <cstddef>
 #include <functional>
 #include <stop_token>
@@ -39,11 +40,25 @@ public:
     api::ApiResult download(std::stop_token token, std::function<bool(size_t total, size_t now)> progressCb);
 
     /**
-     * @brief 释放 romfs 并用下载的临时文件覆盖运行中的 NRO
-     * @note 调用后 romfs:/ 不可用，应立即重启
+     * @brief Validate downloaded update.nro (size >= 64KB and NRO0 magic) BEFORE quitting UI
+     * @return true if valid NRO ready to install; removes corrupt temp file on failure
+     */
+    bool validateDownloadedUpdate() const;
+
+    /** @brief Defer NRO replacement until after mainLoop() exits so romfs stays intact during UI teardown */
+    void requestInstallOnExit();
+
+    /** @brief Whether a validated update is queued to be installed after mainLoop() exits */
+    bool hasPendingInstall() const;
+
+    /**
+     * @brief 释放 romfs 并用下载的临时文件覆盖运行中的 NRO (call after mainLoop() exits)
      * @return 是否替换成功
      */
     bool install();
+
+    /** @brief Safely register next-load self-restart via envSetNextLoad (checks envHasNextLoad & quotes argv) */
+    bool scheduleRestart() const;
 
     /** @brief 是否检测到新版本 */
     bool hasUpdate() const;
@@ -72,4 +87,5 @@ private:
     std::string m_releaseNotesZh; // 中文更新日志
     std::string m_releaseNotesEn; // 英文更新日志
     bool m_hasUpdate = false;     // 是否有更新
+    std::atomic<bool> m_pendingInstall{false};
 };

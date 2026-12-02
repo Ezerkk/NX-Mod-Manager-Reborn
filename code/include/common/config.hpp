@@ -37,6 +37,7 @@ namespace config {
     constexpr const char* conflictBackupDir   = "/config/NX-Mod-Manager/backups/";
     constexpr const char* sessionLogPath      = "/config/NX-Mod-Manager/logs/session.log";
     constexpr const char* previousSessionLogPath = "/config/NX-Mod-Manager/logs/previous_session.log";
+    constexpr const char* previousSessionLogPath2 = "/config/NX-Mod-Manager/logs/previous_session_2.log";
     constexpr const char* logExportDir        = "/NX-Mod-Manager-Logs/";
 
     // ── 内置资源路径 ──

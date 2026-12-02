@@ -168,10 +168,19 @@ bool endsWithIgnoreCase(const std::string& s, const char* suffix) {
     return true;
 }
 
+struct CrashReportMeta {
+    std::string result;
+    std::string programId;
+    std::string exceptionType;
+    std::string moduleName;
+    bool isThisApp = false;
+};
+
 struct CrashReportEntry {
     std::string name;
     std::string fullPath;
     time_t mtime = 0;
+    CrashReportMeta meta;
 };
 
 std::string formatTimeT(time_t tt) {
@@ -185,20 +194,58 @@ std::string formatTimeT(time_t tt) {
     return std::string(buf);
 }
 
-std::string peekCrashResultLine(const std::string& path) {
-    std::FILE* fp = std::fopen(path.c_str(), "rb");
-    if (!fp) return "";
-    char buf[512];
-    size_t n = std::fread(buf, 1, sizeof(buf) - 1, fp);
-    std::fclose(fp);
-    buf[n] = '\0';
-    const char* p = std::strstr(buf, "Result:");
+std::string extractFieldAfter(const char* buf, const char* key) {
+    const char* p = std::strstr(buf, key);
     if (!p) return "";
-    p += 7;
+    p += std::strlen(key);
     while (*p == ' ' || *p == '\t') ++p;
     const char* end = p;
     while (*end && *end != '\r' && *end != '\n') ++end;
+    while (end > p && (end[-1] == ' ' || end[-1] == '\t')) --end;
     return std::string(p, static_cast<size_t>(end - p));
+}
+
+bool containsIgnoreCase(const std::string& haystack, const char* needle) {
+    size_t nlen = std::strlen(needle);
+    if (nlen == 0 || haystack.size() < nlen) return false;
+    for (size_t i = 0; i + nlen <= haystack.size(); ++i) {
+        bool match = true;
+        for (size_t j = 0; j < nlen; ++j) {
+            char a = haystack[i + j];
+            char b = needle[j];
+            if (a >= 'A' && a <= 'Z') a = static_cast<char>(a - 'A' + 'a');
+            if (b >= 'A' && b <= 'Z') b = static_cast<char>(b - 'A' + 'a');
+            if (a != b) {
+                match = false;
+                break;
+            }
+        }
+        if (match) return true;
+    }
+    return false;
+}
+
+CrashReportMeta peekCrashMeta(const std::string& path) {
+    CrashReportMeta meta;
+    std::FILE* fp = std::fopen(path.c_str(), "rb");
+    if (!fp) return meta;
+    // Module Info is typically ~3-5 KB into an Atmosphere crash report
+    std::vector<char> buf(8192, '\0');
+    size_t n = std::fread(buf.data(), 1, buf.size() - 1, fp);
+    std::fclose(fp);
+    buf[n] = '\0';
+
+    meta.result = extractFieldAfter(buf.data(), "Result:");
+    meta.programId = extractFieldAfter(buf.data(), "Program ID:");
+    meta.exceptionType = extractFieldAfter(buf.data(), "Type:");
+
+    const char* modSection = std::strstr(buf.data(), "Module 00:");
+    if (modSection) {
+        meta.moduleName = extractFieldAfter(modSection, "Name:");
+    }
+    meta.isThisApp = containsIgnoreCase(meta.moduleName, "nx-mod-manager") ||
+                     containsIgnoreCase(meta.moduleName, "mod-manager");
+    return meta;
 }
 
 std::vector<CrashReportEntry> findNewestCrashReports(int maxCount) {
@@ -215,14 +262,15 @@ std::vector<CrashReportEntry> findNewestCrashReports(int maxCount) {
         std::string full = std::string(kCrashDir) + "/" + name;
         struct stat st{};
         if (stat(full.c_str(), &st) == 0 && S_ISREG(st.st_mode)) {
-            out.push_back({std::move(name), std::move(full), st.st_mtime});
+            CrashReportMeta meta = peekCrashMeta(full);
+            out.push_back({std::move(name), std::move(full), st.st_mtime, std::move(meta)});
         }
     }
     closedir(dir);
 
-    // Sort newest first by modification time, breaking ties lexicographically descending
-    // (Atmosphere crash filenames contain hex timestamps, so descending name is also newest first)
+    // Prioritize crash reports belonging to this app first, then newest by mtime / hex timestamp name
     std::sort(out.begin(), out.end(), [](const CrashReportEntry& a, const CrashReportEntry& b) {
+        if (a.meta.isThisApp != b.meta.isThisApp) return a.meta.isThisApp > b.meta.isThisApp;
         if (a.mtime != b.mtime) return a.mtime > b.mtime;
         return a.name > b.name;
     });
@@ -254,7 +302,7 @@ std::string collectActiveCheatsSummary() {
     if (!dir) return "  (none — /atmosphere/contents not found)\n";
 
     int shown = 0;
-    constexpr int kMaxEntries = 32;
+    constexpr int kMaxEntries = 64;
     while (struct dirent* ent = readdir(dir)) {
         if (!ent->d_name || ent->d_name[0] == '.') continue;
         std::string tid(ent->d_name);
@@ -275,7 +323,8 @@ std::string collectActiveCheatsSummary() {
             std::string full = cheatsDir + "/" + fname;
             struct stat st{};
             long long sz = (stat(full.c_str(), &st) == 0) ? static_cast<long long>(st.st_size) : -1;
-            out += "  - " + tid + "/cheats/" + fname + " (" + std::to_string(sz) + " B)" + verTag + "\n";
+            std::string kindTag = (fname == "toggles.txt" || fname == "TOGGLES.TXT") ? " [EdiZon toggles]" : "";
+            out += "  - " + tid + "/cheats/" + fname + " (" + std::to_string(sz) + " B)" + kindTag + verTag + "\n";
             if (++shown >= kMaxEntries) break;
         }
         closedir(cdir);
@@ -296,7 +345,14 @@ void init() {
 
     fs::ensureDir(config::logsDir);
 
-    // Rotate previous session.log -> previous_session.log so any crash on the last run is preserved
+    // Rotate previous_session.log -> previous_session_2.log, then session.log -> previous_session.log
+    if (fs::fileExists(config::previousSessionLogPath)) {
+        std::remove(config::previousSessionLogPath2);
+        if (std::rename(config::previousSessionLogPath, config::previousSessionLogPath2) != 0) {
+            copyFileStream(config::previousSessionLogPath, config::previousSessionLogPath2);
+            std::remove(config::previousSessionLogPath);
+        }
+    }
     if (fs::fileExists(config::sessionLogPath)) {
         std::remove(config::previousSessionLogPath);
         if (std::rename(config::sessionLogPath, config::previousSessionLogPath) != 0) {
@@ -329,6 +385,8 @@ void attachBorealisLogger() {
             if (level == brls::LogLevel::LOG_ERROR) {
                 error("Borealis", msg);
             } else if (level == brls::LogLevel::LOG_WARNING) {
+                // Skip benign SwitchFontLoader probe warning (app intentionally uses HOS system shared fonts)
+                if (msg.find("Cannot find custom font") != std::string::npos) return;
                 warn("Borealis", msg);
             } else if (level == brls::LogLevel::LOG_INFO &&
                        (msg.find("Exiting") != std::string::npos ||
@@ -417,10 +475,14 @@ CollectResult collectDiagnosticBundle(const std::string& extraContext) {
         exportedFiles.push_back("session.log");
     }
 
-    // 2. Copy previous_session.log (contains shutdown trace if previous run crashed on exit)
+    // 2. Copy previous_session.log & previous_session_2.log
     if (fs::fileExists(config::previousSessionLogPath) &&
         copyFileStream(config::previousSessionLogPath, exportBase + "previous_session.log")) {
         exportedFiles.push_back("previous_session.log");
+    }
+    if (fs::fileExists(config::previousSessionLogPath2) &&
+        copyFileStream(config::previousSessionLogPath2, exportBase + "previous_session_2.log")) {
+        exportedFiles.push_back("previous_session_2.log");
     }
 
     // 3. Copy setting.json
@@ -428,7 +490,7 @@ CollectResult collectDiagnosticBundle(const std::string& extraContext) {
         exportedFiles.push_back("setting.json");
     }
 
-    // 4. Copy up to 3 newest Atmosphere crash reports if present
+    // 4. Copy up to 3 newest Atmosphere crash reports if present (app crashes prioritized)
     auto crashReports = findNewestCrashReports(MAX_CRASH_REPORTS_TO_COPY);
     std::string crashExportDir = exportBase + "crash_reports";
     if (!crashReports.empty() && fs::ensureDir(crashExportDir)) {
@@ -437,9 +499,13 @@ CollectResult collectDiagnosticBundle(const std::string& extraContext) {
             std::string dst = crashExportDir + "/" + cr.name;
             if (copyFileStream(cr.fullPath, dst)) {
                 res.copiedCrashReports++;
-                std::string label = "crash_reports/" + cr.name + " (" + formatTimeT(cr.mtime);
-                std::string resultLine = peekCrashResultLine(cr.fullPath);
-                if (!resultLine.empty()) label += " | Result: " + resultLine;
+                std::string originTag = cr.meta.isThisApp
+                    ? "[THIS APP]"
+                    : ("[EXTERNAL: " + (cr.meta.moduleName.empty() ? std::string("unknown") : cr.meta.moduleName) + "]");
+                std::string label = "crash_reports/" + cr.name + " " + originTag + " (" + formatTimeT(cr.mtime);
+                if (!cr.meta.result.empty()) label += " | Result: " + cr.meta.result;
+                if (!cr.meta.exceptionType.empty()) label += " | " + cr.meta.exceptionType;
+                if (!cr.meta.programId.empty()) label += " | TID: " + cr.meta.programId;
                 label += ")";
                 exportedFiles.push_back(std::move(label));
             }

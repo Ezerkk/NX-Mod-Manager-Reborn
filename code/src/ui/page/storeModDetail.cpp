@@ -369,6 +369,8 @@ void StoreModDetail::loadDetail() {
         brls::sync([this, result = std::move(result), token]() mutable {
             if (token.stop_requested()) return;
             if (!result.success) {
+                appLog::warn("StoreModDetail", "Detail load failed for " + m_manager.gameTid() +
+                             " (" + m_manager.providerKey() + "): " + result.error);
                 m_leftLoading->setText(brls::getStr("page/storeModDetail/loadFailed"));
                 m_rightHintLabel->setText(brls::getStr("page/storeModDetail/loadFailed"));
                 applyScreenshot(1, {});

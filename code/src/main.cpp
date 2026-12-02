@@ -7,6 +7,7 @@
 
 #include "common/settings.hpp"
 #include "common/config.hpp"
+#include "core/appUpdater.hpp"
 #include "core/audio.hpp"
 #include "core/device.hpp"
 #include "core/frameQueue.hpp"
@@ -155,6 +156,14 @@ int main(int argc, char* argv[]) {
     gameNacp::cleanup();
     appLog::info("Shutdown", "Cleaning up HTTP (libcurl)");
     http::cleanup();
+    if (AppUpdater::instance().hasPendingInstall()) {
+        appLog::info("Updater", "Applying pending NRO update after mainLoop exit");
+        if (AppUpdater::instance().install()) {
+            AppUpdater::instance().scheduleRestart();
+        } else {
+            appLog::error("Updater", "Pending NRO update install failed; keeping previous binary");
+        }
+    }
     appLog::shutdown();
 
     return EXIT_SUCCESS;

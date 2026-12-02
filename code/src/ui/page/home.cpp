@@ -326,6 +326,7 @@ void Home::openAddGamePage() {
 
 void Home::removeGame() {
     int idx = m_focusedIndex.load();
+    if (idx < 0 || idx >= static_cast<int>(m_gameManager.games().size())) return;
     auto& game = m_gameManager.games()[idx];
 
     if (ModManager::hasInstalledMod(game.dirPath)) {
@@ -726,7 +727,7 @@ void Home::setupLangMenu() {
             {brls::getStr("view/dialog/cancel"), []{ CustomDialog::close(); }},
             {brls::getStr("page/home/restart"), []{
                 CustomDialog::show(brls::getStr("page/home/restarting"), {}, []{});
-                envSetNextLoad(config::getNroPath(), config::getNroPath());
+                AppUpdater::instance().scheduleRestart();
                 brls::Application::quit();
             }},
         });
@@ -779,7 +780,7 @@ void Home::setupThemeMenu() {
             {brls::getStr("view/dialog/cancel"), []{ CustomDialog::close(); }},
             {brls::getStr("page/home/restart"), []{
                 CustomDialog::show(brls::getStr("page/home/restarting"), {}, []{});
-                envSetNextLoad(config::getNroPath(), config::getNroPath());
+                AppUpdater::instance().scheduleRestart();
                 brls::Application::quit();
             }},
         });
@@ -1126,10 +1127,13 @@ void Home::startUpdateDownload() {
                 CustomDialog::show(result.error, {{brls::getStr("page/home/ok"), []{ CustomDialog::close(); }}});
                 return;
             }
+            if (!AppUpdater::instance().validateDownloadedUpdate()) {
+                CustomDialog::show(brls::getStr("other/api/parseError"), {{brls::getStr("page/home/ok"), []{ CustomDialog::close(); }}});
+                return;
+            }
+            AppUpdater::instance().requestInstallOnExit();
             CustomDialog::show(brls::getStr("page/home/restarting"), {}, []{});
             brls::sync([] {
-                AppUpdater::instance().install();
-                envSetNextLoad(config::getNroPath(), config::getNroPath());
                 brls::Application::quit();
             });
         });

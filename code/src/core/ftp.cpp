@@ -32,28 +32,26 @@ static void ftpLogCallback(enum FTP_API_LOG_TYPE type, const char* msg) {
  */
 static void socketReconfigure(bool ftpMode) {
     http::suspend();
-    socketExit();
     if (ftpMode) {
-        // 约 96MB，仅在 FTP 服务运行期间使用。
+        socketExit();
+        AppletType at = appletGetAppletType();
+        bool fullRam = (at == AppletType_Application || at == AppletType_SystemApplication);
+        // Scale FTP socket buffer pool safely between Full-RAM (~96MB) and Applet Mode (~8MB)
         const SocketInitConfig config = {
-            .tcp_tx_buf_size     = 1024 * 64,       // 64KB 初始发送缓冲
-            .tcp_rx_buf_size     = 1024 * 64,       // 64KB 初始接收缓冲
-            .tcp_tx_buf_max_size = 1024 * 1024 * 4, // 4MB 发送上限
-            .tcp_rx_buf_max_size = 1024 * 1024 * 4, // 4MB 接收上限
-            .udp_tx_buf_size     = 0x2400,          // libnx 默认 UDP 发送缓冲
-            .udp_rx_buf_size     = 0xA500,          // libnx 默认 UDP 接收缓冲
-            .sb_efficiency       = 12,              // 可容纳约 12 个全开 socket
-            .num_bsd_sessions    = 3,               // FTP poll 模型只需少量会话
+            .tcp_tx_buf_size     = 1024 * 64,
+            .tcp_rx_buf_size     = 1024 * 64,
+            .tcp_tx_buf_max_size = static_cast<u32>(fullRam ? (1024 * 1024 * 4) : (1024 * 1024)),
+            .tcp_rx_buf_max_size = static_cast<u32>(fullRam ? (1024 * 1024 * 4) : (1024 * 1024)),
+            .udp_tx_buf_size     = 0x2400,
+            .udp_rx_buf_size     = 0xA500,
+            .sb_efficiency       = static_cast<u32>(fullRam ? 12 : 4),
+            .num_bsd_sessions    = 3,
             .bsd_service_type    = BsdServiceType_Auto,
         };
         socketInitialize(&config);
     } else {
-        // 恢复 http::init() 使用的配置。
-        SocketInitConfig cfg = *(socketGetDefaultInitConfig());
-        cfg.tcp_rx_buf_max_size = 1024 * 512;
-        cfg.num_bsd_sessions = 3;
-        cfg.sb_efficiency = 4;
-        socketInitialize(&cfg);
+        // Restore the exact HTTP socket pool (16 Full-RAM / 12 Applet Mode) instead of shrinking to 3
+        http::initSocketPool();
     }
     http::resume();
 }

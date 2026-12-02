@@ -81,6 +81,8 @@ void StoreGameList::onContentAvailable() {
         });
     }
 
+    auto activeProv = StoreProviderRegistry::instance().activeProvider();
+    appLog::info("Store", "Opened StoreGameList (source=" + (activeProv ? activeProv->providerKey() : std::string("none")) + ")");
     loadNextPage();
 }
 
@@ -180,6 +182,7 @@ void StoreGameList::setupFilterMenu() {
                 if (StoreProviderRegistry::instance().activeProvider()->id() == provId) return;
                 StoreProviderRegistry::instance().setActiveProvider(provId);
                 auto active = StoreProviderRegistry::instance().activeProvider();
+                appLog::info("Store", "Switched source via menu to " + active->providerKey());
                 updateActionHint(brls::BUTTON_Y, brls::getStr("page/storeGameList/sourceAction", active->displayName()));
                 brls::Application::getGlobalHintsUpdateEvent()->fire();
                 ShellState::setHeaderContentTitle(active->displayName());
@@ -443,9 +446,19 @@ void StoreGameList::applyDownloadResult(const std::string& tid, bool success, co
 void StoreGameList::onPageLoaded(api::game::GameListResult result) {
     m_loading = false;
     if (!result.success) {
-        auto goBack = [this] {
+        auto provider = StoreProviderRegistry::instance().activeProvider();
+        appLog::warn("Store", "StoreGameList load failed (source=" +
+                     (provider ? provider->providerKey() : std::string("none")) + "): " + result.error);
+        auto token = m_stopSource.get_token();
+        auto goBack = [this, token] {
             CustomDialog::close();
-            if (m_manager.storeGameList().empty()) brls::sync([this] { Page::popPage(PageAnimType::SlideFromRight); });
+            if (token.stop_requested()) return;
+            if (m_manager.storeGameList().empty()) {
+                brls::sync([this, token] {
+                    if (token.stop_requested()) return;
+                    Page::popPage(PageAnimType::SlideFromRight);
+                });
+            }
         };
         CustomDialog::show(result.error, {{brls::getStr("page/storeGameList/ok"), goBack}}, goBack);
         return;

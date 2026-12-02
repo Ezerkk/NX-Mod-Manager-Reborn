@@ -886,10 +886,12 @@ void ContextMenu::handleSwitch(size_t index, ContextMenuSwitchEntry& entry) {
     }
 
     auto* switchEntry = &entry;
+    std::weak_ptr<Session> session = m_session;
     CustomDialog::show(confirmation, {
         {brls::getStr("view/dialog/cancel"), [] { CustomDialog::close(); }},
-        {brls::getStr("view/dialog/confirm"), [this, index, switchEntry] {
-            CustomDialog::close([this, index, switchEntry] {
+        {brls::getStr("view/dialog/confirm"), [this, session, index, switchEntry] {
+            CustomDialog::close([this, session, index, switchEntry] {
+                if (session.expired() || m_closing) return;
                 startSwitch(index, *switchEntry);
             });
         }},

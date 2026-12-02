@@ -109,14 +109,32 @@ bool JsonFile::save() {
     const char* jsonStr = yyjson_mut_write(m_doc, YYJSON_WRITE_PRETTY, nullptr);
     if (!jsonStr) return false;
 
-    FILE* file = fopen(m_path.c_str(), "wb");
+    size_t jsonLen = strlen(jsonStr);
+    std::string tmpPath = m_path + ".tmp";
+    FILE* file = fopen(tmpPath.c_str(), "wb");
+    if (file) {
+        size_t written = fwrite(jsonStr, 1, jsonLen, file);
+        fflush(file);
+        fclose(file);
+        if (written == jsonLen) {
+            remove(m_path.c_str());
+            if (rename(tmpPath.c_str(), m_path.c_str()) == 0) {
+                free((void*)jsonStr);
+                return true;
+            }
+        }
+        remove(tmpPath.c_str());
+    }
+
+    // Fallback: direct overwrite if atomic rename was not permitted
+    file = fopen(m_path.c_str(), "wb");
     if (!file) {
         free((void*)jsonStr);
         return false;
     }
 
-    size_t jsonLen = strlen(jsonStr);
     size_t written = fwrite(jsonStr, 1, jsonLen, file);
+    fflush(file);
     fclose(file);
     free((void*)jsonStr);
 

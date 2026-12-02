@@ -17,6 +17,7 @@
 #include "ui/view/dialog/customDialog.hpp"
 #include "ui/view/dialog/keyboardInput.hpp"
 #include "ui/view/storeModCard.hpp"
+#include "utils/appLog.hpp"
 #include "utils/format.hpp"
 #include <borealis/core/i18n.hpp>
 #include <climits>
@@ -72,6 +73,11 @@ StoreModList::StoreModList(
     , m_fromModList(fromModList) {
     inflateFromXMLRes("xml/view/page/storeModList.xml");
     m_manager.setSwitchOnly(Settings::getBool("Store", "switchOnly", true));
+
+    auto initProv = StoreProviderRegistry::instance().activeProvider();
+    appLog::info("StoreModList", "Opened game " + m_manager.gameTid() +
+                 " (source=" + (initProv ? initProv->providerKey() : std::string("none")) +
+                 ", switchOnly=" + (m_manager.getSwitchOnly() ? "true" : "false") + ")");
 
     setHeader();
 }
@@ -258,6 +264,10 @@ void StoreModList::onPageLoaded(api::mod::ModListResult result, std::stop_token 
     m_loading = false;
 
     if (!result.success) {
+        auto provider = StoreProviderRegistry::instance().activeProvider();
+        appLog::warn("StoreModList", "Mod list load failed for " + m_manager.gameTid() +
+                     " (source=" + (provider ? provider->providerKey() : std::string("none")) +
+                     "): " + result.error);
         auto goBack = [this, token] {
             CustomDialog::close();
             if (m_manager.storeModList().empty()) {
@@ -541,6 +551,7 @@ void StoreModList::setupFilterMenu() {
     });
     switchOnlyItem.setTask([this](bool value) {
         Settings::setBool("Store", "switchOnly", value);
+        appLog::info("StoreModList", std::string("switchOnly toggled -> ") + (value ? "true" : "false"));
         brls::sync([this, value] {
             if (m_manager.getSwitchOnly() == value) return;
             m_manager.setSwitchOnly(value);
