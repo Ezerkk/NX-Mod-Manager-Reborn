@@ -1245,6 +1245,22 @@ api::game::NameResult GitHubSwitchModsProvider::fetchGameName(const std::string&
     api::game::NameResult result;
     std::string tidUpper = toUpperCopy(tid);
 
+    uint64_t appId = format::appIdFromHex(tidUpper);
+    if (appId != 0) {
+        auto meta = gameNacp::getGameNACP(appId);
+        if (!meta.name.empty()) {
+            result.success = true;
+            result.name = std::move(meta.name);
+            return result;
+        }
+        std::string en = gameNacp::getEnglishName(appId);
+        if (!en.empty()) {
+            result.success = true;
+            result.name = std::move(en);
+            return result;
+        }
+    }
+
     if (auto mapped = TidMapCache::instance().findByTid(tidUpper)) {
         result.success = true;
         result.name = mapped->name;

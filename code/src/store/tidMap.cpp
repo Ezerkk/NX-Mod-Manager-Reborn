@@ -79,6 +79,9 @@ bool TidMapCache::parseJsonLocked(const char* data, size_t size, int* outVersion
     int version = (verVal && yyjson_is_int(verVal)) ? static_cast<int>(yyjson_get_sint(verVal)) : 0;
     if (outVersion) *outVersion = version;
 
+    std::unordered_map<std::string, TidMapEntry> parsedEntries;
+    std::vector<std::string> parsedOrder;
+
     size_t idx, max;
     yyjson_val* key;
     yyjson_val* val;
@@ -95,17 +98,22 @@ bool TidMapCache::parseJsonLocked(const char* data, size_t size, int* outVersion
         entry.name = (nameVal && yyjson_get_str(nameVal)) ? yyjson_get_str(nameVal) : tid;
         entry.gamebananaId = gbIdVal ? static_cast<int>(yyjson_get_int(gbIdVal)) : 0;
 
-        if (m_entries.find(tid) == m_entries.end()) {
-            m_order.push_back(tid);
+        if (parsedEntries.find(tid) == parsedEntries.end()) {
+            parsedOrder.push_back(tid);
         }
-        m_entries[tid] = std::move(entry);
+        parsedEntries[tid] = std::move(entry);
     }
 
     yyjson_doc_free(doc);
-    if (!m_entries.empty() && version > m_loadedVersion) {
+    if (parsedEntries.empty()) return false;
+
+    // Replace curated map atomically so removed/corrected TIDs from older versions never linger
+    m_entries = std::move(parsedEntries);
+    m_order = std::move(parsedOrder);
+    if (version > m_loadedVersion) {
         m_loadedVersion = version;
     }
-    return !m_entries.empty();
+    return true;
 }
 
 void TidMapCache::loadLocalFallbacksLocked() {
@@ -140,6 +148,7 @@ void TidMapCache::loadLocalFallbacksLocked() {
 void TidMapCache::invalidateRemote() {
     std::lock_guard lock(m_mutex);
     m_forceRemoteRefresh = true;
+    m_runtimeEntries.clear();
 }
 
 int TidMapCache::loadedVersion() const {
@@ -224,9 +233,12 @@ void TidMapCache::ensureLoaded(std::stop_token token) {
 
 std::optional<TidMapEntry> TidMapCache::findByTid(const std::string& tid) const {
     std::lock_guard lock(m_mutex);
-    auto it = m_entries.find(normalizeTid(tid));
-    if (it == m_entries.end()) return std::nullopt;
-    return it->second;
+    std::string key = normalizeTid(tid);
+    auto it = m_entries.find(key);
+    if (it != m_entries.end()) return it->second;
+    auto rit = m_runtimeEntries.find(key);
+    if (rit != m_runtimeEntries.end()) return rit->second;
+    return std::nullopt;
 }
 
 std::vector<TidMapEntry> TidMapCache::allEntries() const {
@@ -244,11 +256,5 @@ void TidMapCache::cacheResolved(const std::string& tid, int gamebananaId, const 
     if (tid.empty() || gamebananaId <= 0) return;
     std::lock_guard lock(m_mutex);
     std::string key = normalizeTid(tid);
-    auto it = m_entries.find(key);
-    if (it != m_entries.end()) {
-        if (it->second.gamebananaId <= 0) it->second.gamebananaId = gamebananaId;
-        if (it->second.name.empty() && !name.empty()) it->second.name = name;
-        return;
-    }
-    m_entries[key] = TidMapEntry{key, name.empty() ? key : name, gamebananaId};
+    m_runtimeEntries[key] = TidMapEntry{key, name.empty() ? key : name, gamebananaId};
 }

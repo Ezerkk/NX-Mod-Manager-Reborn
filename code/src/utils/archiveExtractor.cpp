@@ -174,10 +174,11 @@ const char* knownUnrealModsRelPath(const std::string& upperTid) {
     if (upperTid == "0100A250097F0000") return "romfs/RED/Content/Paks/~mods";          // Dragon Ball FighterZ
     if (upperTid == "010035F022078000") return "romfs/SparkingZERO/Content/Paks/~mods"; // Dragon Ball: Sparking! ZERO
     if (upperTid == "010063B012DC6000") return "romfs/Project/Content/Paks/~mods";      // Shin Megami Tensei V
-    if (upperTid == "0100B870126CE000") return "romfs/Project/Content/Paks/~mods";      // Shin Megami Tensei V: Vengeance
-    if (upperTid == "010016300B000000") return "romfs/Carrot/Content/Paks/~mods";       // Pikmin 4
+    if (upperTid == "0100B870126CE000") return "romfs/Project/Content/Paks/~mods";      // Shin Megami Tensei V (EU/JP)
+    if (upperTid == "010069C01AB82000") return "romfs/Project/Content/Paks/~mods";      // Shin Megami Tensei V: Vengeance
+    if (upperTid == "0100B7C00933A000") return "romfs/Carrot/Content/Paks/~mods";       // Pikmin 4
     if (upperTid == "01006000040C2000") return "romfs/Yoshi/Content/Paks/~mods";        // Yoshi's Crafted World
-    if (upperTid == "01008C901A438000") return "romfs/Peach/Content/Paks/~mods";        // Princess Peach: Showtime!
+    if (upperTid == "01007A3009184000") return "romfs/Peach/Content/Paks/~mods";        // Princess Peach: Showtime!
     return nullptr;
 }
 

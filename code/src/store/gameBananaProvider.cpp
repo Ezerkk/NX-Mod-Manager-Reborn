@@ -77,7 +77,7 @@ std::string unixToIsoUtc(int64_t ts) {
     return std::string(buf);
 }
 
-/** @brief Remove trademark symbols and extra spaces before GameBanana name lookup */
+/** @brief Remove trademark symbols, normalize curly quotes/dashes and extra spaces before GameBanana lookup */
 std::string cleanTitleForSearch(const std::string& raw) {
     std::string out;
     out.reserve(raw.size());
@@ -93,6 +93,30 @@ std::string cleanTitleForSearch(const std::string& raw) {
         if (c == 0xC2 && i + 1 < raw.size() &&
             (static_cast<unsigned char>(raw[i + 1]) == 0xAE || static_cast<unsigned char>(raw[i + 1]) == 0xA9)) {
             i += 2;
+            continue;
+        }
+        // Normalize UTF-8 curly single quotes (E2 80 98/99) -> ASCII '\''
+        if (c == 0xE2 && i + 2 < raw.size() &&
+            static_cast<unsigned char>(raw[i + 1]) == 0x80 &&
+            (static_cast<unsigned char>(raw[i + 2]) == 0x98 || static_cast<unsigned char>(raw[i + 2]) == 0x99)) {
+            out.push_back('\'');
+            i += 3;
+            continue;
+        }
+        // Normalize UTF-8 en-dash / em-dash (E2 80 93/94) -> ASCII '-'
+        if (c == 0xE2 && i + 2 < raw.size() &&
+            static_cast<unsigned char>(raw[i + 1]) == 0x80 &&
+            (static_cast<unsigned char>(raw[i + 2]) == 0x93 || static_cast<unsigned char>(raw[i + 2]) == 0x94)) {
+            out.push_back('-');
+            i += 3;
+            continue;
+        }
+        // Normalize UTF-8 ideographic fullwidth space (E3 80 80) -> ASCII ' '
+        if (c == 0xE3 && i + 2 < raw.size() &&
+            static_cast<unsigned char>(raw[i + 1]) == 0x80 &&
+            static_cast<unsigned char>(raw[i + 2]) == 0x80) {
+            out.push_back(' ');
+            i += 3;
             continue;
         }
         if (c == '\r' || c == '\n' || c == '\t') {
@@ -118,6 +142,106 @@ std::string cleanTitleForSearch(const std::string& raw) {
     }
     while (!trimmed.empty() && trimmed.back() == ' ') trimmed.pop_back();
     return trimmed;
+}
+
+/** @brief Strip Nintendo Switch platform/bundle suffixes that break GameBanana NameMatch */
+std::string stripSwitchEditionSuffixes(const std::string& cleaned) {
+    std::string low = toLowerCopy(cleaned);
+    static const char* kCutMarkers[] = {
+        " - nintendo switch 2 edition",
+        " - nintendo switch edition",
+        ": nintendo switch 2 edition",
+        ": nintendo switch edition",
+        " nintendo switch 2 edition",
+        " nintendo switch edition",
+        " for nintendo switch",
+        " on nintendo switch",
+        " (nintendo switch)",
+        " (switch)",
+        " + star-crossed world",
+        " + aoc bundle",
+        " + expansion pass",
+        " + nintendo switch online",
+        " + meetup in ",
+        " + jamboree tv"
+    };
+    size_t bestCut = cleaned.size();
+    for (const char* marker : kCutMarkers) {
+        size_t pos = low.find(marker);
+        if (pos != std::string::npos && pos < bestCut && pos >= 3) {
+            bestCut = pos;
+        }
+    }
+    std::string out = cleaned.substr(0, bestCut);
+    while (!out.empty() && (out.back() == ' ' || out.back() == '-' || out.back() == ':' || out.back() == '+')) {
+        out.pop_back();
+    }
+    return out;
+}
+
+/** @brief Strip secondary edition subtitles only as a last-resort GameBanana fallback */
+std::string stripSecondaryEditionSuffix(const std::string& title) {
+    std::string low = toLowerCopy(title);
+    static const char* kSuffixes[] = {
+        " - master collection version",
+        ": royal edition",
+        " - complete edition",
+        ": complete edition",
+        ": definitive edition",
+        " definitive edition",
+        " hd remaster"
+    };
+    size_t bestCut = title.size();
+    for (const char* marker : kSuffixes) {
+        size_t pos = low.find(marker);
+        if (pos != std::string::npos && pos < bestCut && pos >= 3) {
+            bestCut = pos;
+        }
+    }
+    std::string out = title.substr(0, bestCut);
+    while (!out.empty() && (out.back() == ' ' || out.back() == '-' || out.back() == ':')) {
+        out.pop_back();
+    }
+    return out;
+}
+
+/** @brief Extract meaningful lowercase alphanumeric tokens (preserving sequel numbers, dropping platform noise) */
+std::vector<std::string> extractCoreTokens(const std::string& raw) {
+    std::string folded = foldForSearch(stripSwitchEditionSuffixes(cleanTitleForSearch(raw)));
+    static const std::unordered_set<std::string> kStop = {
+        "the", "of", "and", "a", "an", "for", "in", "on", "to", "by", "with",
+        "nintendo", "switch", "edition", "version", "game", "bundle", "pack"
+    };
+    std::vector<std::string> tokens;
+    std::unordered_set<std::string> seen;
+    std::string cur;
+    auto flush = [&]() {
+        if (cur.empty()) return;
+        bool isDigits = std::all_of(cur.begin(), cur.end(), [](unsigned char ch) { return std::isdigit(ch) != 0; });
+        if ((isDigits || cur.size() >= 2) && kStop.count(cur) == 0 && seen.insert(cur).second) {
+            tokens.push_back(cur);
+        }
+        cur.clear();
+    };
+    for (unsigned char ch : folded) {
+        if (std::isalnum(ch)) cur.push_back(static_cast<char>(ch));
+        else flush();
+    }
+    flush();
+    return tokens;
+}
+
+/** @brief Verify two game titles refer to the same game (guards against stale/corrupt tid_map overrides) */
+bool titlesLooselyMatch(const std::string& a, const std::string& b) {
+    auto ta = extractCoreTokens(a);
+    auto tb = extractCoreTokens(b);
+    if (ta.empty() || tb.empty()) return true; // Cannot disprove without tokens
+    std::unordered_set<std::string> setB(tb.begin(), tb.end());
+    int overlap = 0;
+    for (const auto& t : ta) {
+        if (setB.count(t) > 0) overlap++;
+    }
+    return overlap > 0;
 }
 
 /** @brief Convert GameBanana HTML description to clean readable plain text */
@@ -262,8 +386,9 @@ bool isKnownUnrealSwitchTid(const std::string& rawTid) {
         return static_cast<char>(std::toupper(c));
     });
     return up == "0100A250097F0000" || up == "010063B012DC6000" ||
-           up == "0100B870126CE000" || up == "010016300B000000" ||
-           up == "01006000040C2000" || up == "01008C901A438000";
+           up == "0100B870126CE000" || up == "010069C01AB82000" ||
+           up == "0100B7C00933A000" || up == "01006000040C2000" ||
+           up == "01007A3009184000";
 }
 
 bool isSmashUltimateTid(const std::string& rawTid) {
@@ -364,13 +489,16 @@ void analyzeFlattenedFileList(yyjson_val* rootVal, api::mod::StoreFileInfo& file
         // Skip macOS metadata entries
         if (low.find("__macosx/") != std::string::npos || low.find("/.ds_store") != std::string::npos) continue;
 
-        // Check PC / non-Switch executables, UE5 PC plugins, or Windows-cooked paks
+        // Check PC / non-Switch executables, UE5 PC plugins, PC mod loaders, or Windows-cooked paks
         if (endsWithLow(low, ".exe") || endsWithLow(low, ".dll") ||
             endsWithLow(low, ".msi") || endsWithLow(low, ".bat") ||
             endsWithLow(low, ".cmd") || endsWithLow(low, ".asi") ||
             endsWithLow(low, ".vpk") || endsWithLow(low, ".wua") ||
             endsWithLow(low, ".cia") || endsWithLow(low, ".3dsx") ||
             endsWithLow(low, ".uplugin") ||
+            endsWithLow(low, ".addon64") || endsWithLow(low, ".addon32") ||
+            endsWithLow(low, "modconfig.json") ||
+            endsWithLow(low, "sewer56.update.metadata.json") ||
             endsWithLow(low, "-windows.pak") || endsWithLow(low, "-windows.ucas") ||
             endsWithLow(low, "-windows.utoc") || endsWithLow(low, "_windows.pak") ||
             endsWithLow(low, "_windows.ucas") || endsWithLow(low, "_windows.utoc") ||
@@ -378,6 +506,8 @@ void analyzeFlattenedFileList(yyjson_val* rootVal, api::mod::StoreFileInfo& file
             low.find("melonloader/") != std::string::npos ||
             low.find("reframework/") != std::string::npos ||
             low.find("ue4ss/") != std::string::npos ||
+            low.find("dsts-loader/") != std::string::npos ||
+            low.find("reloaded-ii/") != std::string::npos ||
             low.find("binaries/win64") != std::string::npos ||
             low.find("binaries/win32") != std::string::npos ||
             low.find("paks/windows/") != std::string::npos ||
@@ -491,72 +621,151 @@ int GameBananaProvider::searchGameBananaIdByName(const std::string& englishName,
     std::string cleaned = cleanTitleForSearch(englishName);
     if (cleaned.empty() || token.stop_requested()) return 0;
 
-    std::string escaped = http::escape(cleaned);
+    std::string stripped = stripSwitchEditionSuffixes(cleaned);
+    if (stripped.empty()) stripped = cleaned;
 
-    // 1. Exact/name-match search endpoint (prefer Switch platform disambiguation)
-    auto tryQuery = [&](const std::string& url, bool preferSwitch) -> int {
+    auto queryTokens = extractCoreTokens(stripped);
+    std::string queryNorm = foldForSearch(stripped);
+    std::unordered_set<std::string> queryNumTokens;
+    for (const auto& t : queryTokens) {
+        if (std::all_of(t.begin(), t.end(), [](unsigned char ch) { return std::isdigit(ch) != 0; })) {
+            queryNumTokens.insert(t);
+        }
+    }
+
+    auto scoreRecord = [&](int id, const std::string& rawName) -> int {
+        // Hard-reject GameBanana's generic "Nintendo Switch" console/hardware page (6384)
+        // and any explicit non-Switch platform entry like "(PC)", "(Wii U)", "(3DS)".
+        if (id <= 0 || id == 6384) return -1;
+        if (isExplicitNonSwitchGameName(rawName)) return -1;
+
+        std::string candClean = stripSwitchEditionSuffixes(cleanTitleForSearch(rawName));
+        if (candClean.empty()) return -1;
+        auto candTokens = extractCoreTokens(candClean);
+        if (candTokens.empty() || queryTokens.empty()) return -1;
+
+        std::unordered_set<std::string> candSet(candTokens.begin(), candTokens.end());
+        int matches = 0;
+        for (const auto& qt : queryTokens) {
+            if (candSet.count(qt) > 0) matches++;
+        }
+        if (matches == 0) return -1;
+        if (queryTokens.size() >= 2 && matches < 2 && matches * 2 < static_cast<int>(queryTokens.size())) {
+            return -1;
+        }
+
+        int score = (matches * 100) / static_cast<int>(queryTokens.size()) +
+                    (matches * 40) / static_cast<int>(candTokens.size());
+
+        // Exact normalized title match gets a strong bonus
+        if (foldForSearch(candClean) == queryNorm) {
+            score += 100;
+        }
+
+        // Penalize sequel-number mismatches (e.g. Splatoon 2 vs Splatoon 3)
+        if (!queryNumTokens.empty()) {
+            bool hasDifferentNumber = false;
+            for (const auto& ct : candTokens) {
+                if (std::all_of(ct.begin(), ct.end(), [](unsigned char ch) { return std::isdigit(ch) != 0; }) &&
+                    queryNumTokens.count(ct) == 0) {
+                    hasDifferentNumber = true;
+                    break;
+                }
+            }
+            if (hasDifferentNumber) score -= 120;
+        }
+
+        // Prefer dedicated "(Switch)" GameBanana page ONLY after the core game title matched
+        std::string lowRaw = toLowerCopy(rawName);
+        if (lowRaw.find("switch") != std::string::npos) {
+            score += 25;
+        }
+
+        return score;
+    };
+
+    auto tryQuery = [&](const std::string& url) -> int {
         auto resp = gbGet(url, token);
         if (token.stop_requested() || !api::utils::isOk(resp)) return 0;
 
         yyjson_doc* doc = yyjson_read(reinterpret_cast<const char*>(resp.body.data()), resp.body.size(), 0);
         if (!doc) return 0;
 
-        int foundId = 0;
+        int bestId = 0;
+        int bestScore = 59; // Minimum score threshold to reject unrelated matches
         yyjson_val* root = yyjson_doc_get_root(doc);
         yyjson_val* records = root ? yyjson_obj_get(root, "_aRecords") : nullptr;
         if (records && yyjson_is_arr(records)) {
-            int firstAllowedId = 0;
             size_t idx, max;
             yyjson_val* rec;
             yyjson_arr_foreach(records, idx, max, rec) {
                 int id = static_cast<int>(jsonInt64(rec, "_idRow", 0));
-                if (id <= 0) continue;
                 std::string rawName = jsonStr(rec, "_sName");
-                if (isExplicitNonSwitchGameName(rawName)) continue;
-                if (firstAllowedId == 0) firstAllowedId = id;
-                if (preferSwitch) {
-                    std::string name = toLowerCopy(rawName);
-                    if (name.find("switch") != std::string::npos) {
-                        foundId = id;
-                        break;
-                    }
+                int sc = scoreRecord(id, rawName);
+                if (sc > bestScore) {
+                    bestScore = sc;
+                    bestId = id;
                 }
             }
-            if (foundId == 0) foundId = firstAllowedId;
         }
 
         yyjson_doc_free(doc);
-        return foundId;
+        return bestId;
     };
 
-    int gbId = tryQuery(std::string(GB_API_BASE) + "/Util/Game/NameMatch?_sName=" + escaped, true);
-    if (gbId > 0 || token.stop_requested()) return gbId;
+    // Build deduplicated search candidates in priority order
+    std::vector<std::string> candidates;
+    auto addCand = [&](const std::string& s) {
+        if (s.empty()) return;
+        for (const auto& existing : candidates) {
+            if (existing == s) return;
+        }
+        candidates.push_back(s);
+    };
 
-    // Retry with ASCII-folded title (e.g. "Pokémon" -> "Pokemon")
-    std::string folded = textClean::sanitizeFat32Name(cleaned, 0, true, false);
-    if (!folded.empty() && folded != cleaned) {
-        gbId = tryQuery(std::string(GB_API_BASE) + "/Util/Game/NameMatch?_sName=" + http::escape(folded), true);
-        if (gbId > 0 || token.stop_requested()) return gbId;
+    addCand(stripped);
+    std::string foldedStripped = textClean::sanitizeFat32Name(stripped, 0, true, false);
+    addCand(foldedStripped);
+    addCand(cleaned);
+    std::string noEdition = stripSecondaryEditionSuffix(stripped);
+    addCand(noEdition);
+
+    // 1. Try fast exact/prefix NameMatch endpoint for each candidate (SimpleModDownloader pattern)
+    for (const auto& cand : candidates) {
+        if (token.stop_requested()) return 0;
+        int gbId = tryQuery(std::string(GB_API_BASE) + "/Util/Game/NameMatch?_sName=" + http::escape(cand));
+        if (gbId > 0) return gbId;
     }
 
-    gbId = tryQuery(std::string(GB_API_BASE) + "/Util/Search/Results?_sModelName=Game&_sOrder=best_match&_sSearchString=" + escaped + "%20%28Switch%29", false);
+    // 2. Fallback to scored GameBanana Search/Results (clean title first, then Switch disambiguation)
+    std::string primary = !foldedStripped.empty() ? foldedStripped : stripped;
+    int gbId = tryQuery(std::string(GB_API_BASE) + "/Util/Search/Results?_sModelName=Game&_sOrder=best_match&_sSearchString=" + http::escape(primary));
     if (gbId > 0 || token.stop_requested()) return gbId;
 
-    return tryQuery(std::string(GB_API_BASE) + "/Util/Search/Results?_sModelName=Game&_sOrder=best_match&_sSearchString=" + escaped, true);
+    return tryQuery(std::string(GB_API_BASE) + "/Util/Search/Results?_sModelName=Game&_sOrder=best_match&_sSearchString=" + http::escape(primary) + "%20%28Switch%29");
 }
 
 int GameBananaProvider::resolveGameBananaId(const std::string& gameTid, const std::string& gameNameHint, std::stop_token token) {
     auto& tidMap = TidMapCache::instance();
     tidMap.ensureLoaded(token);
 
-    if (auto entry = tidMap.findByTid(gameTid)) {
-        if (entry->gamebananaId > 0) return entry->gamebananaId;
-    }
-
-    // Fallback: resolve English title via libnx (ns) and search GameBanana
+    // Read ground-truth English title from Switch NACP when the game is installed
     std::string englishName;
     uint64_t appId = format::appIdFromHex(gameTid);
     if (appId != 0) englishName = gameNacp::getEnglishName(appId);
+
+    if (auto entry = tidMap.findByTid(gameTid)) {
+        if (entry->gamebananaId > 0) {
+            // Cross-check curated/cached TID map entry against the console's real NACP title so a wrong
+            // or regional TID collision (e.g. Kirby vs Luigi's Mansion 3) can never load the wrong game.
+            if (englishName.empty() || titlesLooselyMatch(entry->name, englishName)) {
+                return entry->gamebananaId;
+            }
+            appLog::warn("GameBanana", "TID map mismatch for " + gameTid + ": map='" + entry->name +
+                         "' vs NACP='" + englishName + "' -> resolving live by NACP name");
+        }
+    }
+
     if (englishName.empty()) englishName = gameNameHint;
     if (englishName.empty()) return 0;
 
@@ -643,13 +852,14 @@ api::game::GameListResult GameBananaProvider::fetchGameList(
             std::string tid = format::appIdHex(appId);
             if (!seenTids.insert(tid).second) continue;
 
-            std::string name;
-            if (auto mapped = tidMap.findByTid(tid)) {
-                name = mapped->name;
-            }
+            // Always prefer ground-truth NACP title from the Switch for installed games
+            // (matches SimpleModDownloader behavior so curated TID maps can never rename a game wrongly)
+            auto meta = gameNacp::getGameNACP(appId);
+            std::string name = !meta.name.empty() ? meta.name : gameNacp::getEnglishName(appId);
             if (name.empty()) {
-                auto meta = gameNacp::getGameNACP(appId);
-                name = !meta.name.empty() ? meta.name : gameNacp::getEnglishName(appId);
+                if (auto mapped = tidMap.findByTid(tid)) {
+                    name = mapped->name;
+                }
             }
             if (name.empty()) name = tid;
 
@@ -706,16 +916,18 @@ api::game::GameListResult GameBananaProvider::fetchGameList(
 }
 
 api::game::NameResult GameBananaProvider::fetchGameName(const std::string& tid, std::stop_token token) {
+    uint64_t appId = format::appIdFromHex(tid);
+    if (appId != 0) {
+        auto meta = gameNacp::getGameNACP(appId);
+        if (!meta.name.empty()) return {true, "", std::move(meta.name)};
+        std::string name = gameNacp::getEnglishName(appId);
+        if (!name.empty()) return {true, "", std::move(name)};
+    }
+
     auto& tidMap = TidMapCache::instance();
     tidMap.ensureLoaded(token);
     if (auto entry = tidMap.findByTid(tid)) {
         if (!entry->name.empty()) return {true, "", entry->name};
-    }
-
-    uint64_t appId = format::appIdFromHex(tid);
-    if (appId != 0) {
-        std::string name = gameNacp::getEnglishName(appId);
-        if (!name.empty()) return {true, "", std::move(name)};
     }
     return {false, brls::getStr("other/api/gameNotFound"), ""};
 }
@@ -804,24 +1016,27 @@ StoreCategoryListResult GameBananaProvider::fetchCategories(
  *        and dynamically fall back to Switch subfeed only if a page proves PC-dominated.
  */
 bool isKnownMixedPcGameId(int gbId) {
+    // 100% live-verified GameBanana multi-platform Game IDs where PC mods dominate page 1
     static const std::unordered_set<int> kMixedPcGames = {
-        21179, // Dragon Ball: Sparking! ZERO (UE5 PC + Switch)
-        8609,  // Hollow Knight (PC + Switch)
-        8898,  // Monster Hunter Rise (PC + Switch)
-        6475,  // Celeste
-        8408,  // Hades
-        6660,  // Stardew Valley (PC)
-        5459,  // Undertale
-        6755,  // Deltarune
-        6052,  // Sonic Mania
-        6217,  // Cuphead
-        16939, // Persona 5 Royal (PC)
-        19627, // Persona 3 Reload
-        15666, // Sonic Frontiers (PC)
-        6447,  // Dragon Ball FighterZ (PC)
-        6448,  // Dragon Ball Xenoverse 2 (PC)
-        7268,  // Risk of Rain 2
-        18368, // Palworld
+        21179, // Dragon Ball: Sparking! ZERO
+        8609,  // Hollow Knight
+        23332, // Hollow Knight: Silksong
+        8898,  // Monster Hunter Rise
+        6460,  // Celeste
+        8720,  // Hades
+        5937,  // Stardew Valley (PC)
+        5506,  // UNDERTALE (PC)
+        6755,  // DELTARUNE
+        6045,  // Sonic Mania
+        6138,  // Cuphead
+        16951, // Persona 5 Royal (PC)
+        15779, // Sonic Frontiers (PC)
+        6246,  // Dragon Ball FighterZ (PC)
+        6119,  // DRAGON BALL XENOVERSE 2 (PC)
+        12710, // Risk of Rain 2
+        21640, // Sonic Racing: CrossWorlds
+        23494, // Digimon Story Time Stranger
+        11534, // GUILTY GEAR -STRIVE-
     };
     return kMixedPcGames.count(gbId) > 0;
 }
@@ -1005,6 +1220,9 @@ api::mod::ModListResult GameBananaProvider::fetchModList(const StoreModQuery& qu
     int gbId = resolveGameBananaId(query.gameTid, query.gameNameHint, token);
     if (token.stop_requested()) return result;
     if (gbId <= 0) {
+        if (query.page == 1) {
+            appLog::warn("GameBanana", "No GameBanana match for " + query.gameTid + " ('" + query.gameNameHint + "')");
+        }
         result.success = true;
         result.total = 0;
         return result;
@@ -1138,8 +1356,10 @@ api::mod::ModListResult GameBananaProvider::fetchModList(const StoreModQuery& qu
         if (token.stop_requested()) return result;
 
         // Auto-detect unknown PC-dominated multi-platform games dynamically:
-        // if page 1 returned PC mods and zero Switch-compatible mods, switch to _sName=Switch subfeed!
-        if (!useSwitchSubfeed && query.page == 1 && raw.list.empty() && stats.pcRejectedCount > 0 &&
+        // if page 1 returned mods (PC executables OR non-Switch mod-loader archives) and zero Switch-compatible
+        // mods survived filtering, switch to the _sName=Switch subfeed so Switch ports surface immediately.
+        if (!useSwitchSubfeed && query.page == 1 && raw.list.empty() &&
+            (stats.pcRejectedCount > 0 || stats.totalInput >= 3) &&
             (toLowerCopy(query.keyword).find("switch") == std::string::npos)) {
             {
                 std::lock_guard lock(m_cacheMutex);
@@ -1178,6 +1398,12 @@ api::mod::ModListResult GameBananaProvider::fetchModList(const StoreModQuery& qu
 
     result.list = std::move(raw.list);
     result.success = true;
+    if (query.page == 1) {
+        appLog::info("GameBanana", "Resolved " + query.gameTid + " -> gbId=" + std::to_string(gbId) +
+                     " (returned=" + std::to_string(result.list.size()) +
+                     ", total=" + std::to_string(result.total) +
+                     (useSwitchSubfeed ? ", switchSubfeed=1" : "") + ")");
+    }
     return result;
 }
 

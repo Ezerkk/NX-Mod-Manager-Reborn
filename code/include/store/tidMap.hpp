@@ -64,5 +64,6 @@ private:
     std::chrono::steady_clock::time_point m_lastRemoteCheck{};
     int m_loadedVersion = 0;
     std::unordered_map<std::string, TidMapEntry> m_entries;
+    std::unordered_map<std::string, TidMapEntry> m_runtimeEntries;
     std::vector<std::string> m_order;
 };

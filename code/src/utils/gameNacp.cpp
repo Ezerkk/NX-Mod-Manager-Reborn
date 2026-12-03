@@ -182,9 +182,18 @@ std::string getEnglishName(uint64_t appId) {
     if (R_SUCCEEDED(rc)) {
         decompressNacpLang(controlData.get());
         const char* american = controlData->nacp.lang[0].name;  // AmericanEnglish
-        const char* british = controlData->nacp.lang[1].name;  // BritishEnglish
+        const char* british = controlData->nacp.lang[1].name;   // BritishEnglish
         if (american[0] != '\0') name = american;
         else if (british[0] != '\0') name = british;
+        else {
+            // Fallback to first populated NACP language slot (handles JP/EU/indie titles)
+            for (int i = 2; i < 16; ++i) {
+                if (controlData->nacp.lang[i].name[0] != '\0') {
+                    name = controlData->nacp.lang[i].name;
+                    break;
+                }
+            }
+        }
     }
 
     return name;
