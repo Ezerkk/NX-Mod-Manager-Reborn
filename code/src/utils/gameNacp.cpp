@@ -6,6 +6,7 @@
 #include "utils/gameNacp.hpp"
 #include "utils/format.hpp"
 
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -235,6 +236,69 @@ int64_t getInstalledUpdateVersion(uint64_t appId) {
     if (!g_nacpInitialized || appId == 0) return -1;
     uint32_t ver = getGameVersion(appId);
     return (ver == 0xFFFFFFFE) ? -1 : static_cast<int64_t>(ver);
+}
+
+std::string getRunningBuildId(uint64_t appId) {
+    if (appId == 0) return {};
+
+    // Exact ABI layout of ams::dmnt::cheat::CheatProcessMetadata (0x70 bytes)
+    struct DmntMemoryRegionExtents {
+        uint64_t base;
+        uint64_t size;
+    };
+    struct DmntCheatProcessMetadata {
+        uint64_t process_id;
+        uint64_t program_id;
+        DmntMemoryRegionExtents main_nso_extents;
+        DmntMemoryRegionExtents heap_extents;
+        DmntMemoryRegionExtents alias_extents;
+        DmntMemoryRegionExtents aslr_extents;
+        uint8_t main_nso_module_id[0x20];
+    };
+    static_assert(sizeof(DmntCheatProcessMetadata) == 0x70, "DmntCheatProcessMetadata size mismatch");
+
+    Service dmntSrv{};
+    if (R_FAILED(smGetService(&dmntSrv, "dmnt:cht"))) return {};
+
+    std::string buildId;
+    uint8_t hasProcess = 0;
+    Result rc = serviceDispatchOut(&dmntSrv, 65000, hasProcess); // HasCheatProcess
+
+    // In Applet Mode a game may be suspended in background without cheats loaded yet;
+    // ForceOpenCheatProcess lets us read its exact main NSO Build ID even for brand-new updates.
+    if (R_SUCCEEDED(rc) && !hasProcess) {
+        AppletType atype = appletGetAppletType();
+        if (atype != AppletType_Application && atype != AppletType_SystemApplication) {
+            if (R_SUCCEEDED(serviceDispatch(&dmntSrv, 65003))) { // ForceOpenCheatProcess
+                hasProcess = 1;
+            }
+        }
+    }
+
+    if (hasProcess) {
+        DmntCheatProcessMetadata meta{};
+        if (R_SUCCEEDED(serviceDispatchOut(&dmntSrv, 65002, meta)) && meta.program_id == appId) {
+            bool anyNonZero = false;
+            for (int i = 0; i < 8; ++i) {
+                if (meta.main_nso_module_id[i] != 0) {
+                    anyNonZero = true;
+                    break;
+                }
+            }
+            if (anyNonZero) {
+                char hex[17] = {0};
+                std::snprintf(hex, sizeof(hex), "%02X%02X%02X%02X%02X%02X%02X%02X",
+                    meta.main_nso_module_id[0], meta.main_nso_module_id[1],
+                    meta.main_nso_module_id[2], meta.main_nso_module_id[3],
+                    meta.main_nso_module_id[4], meta.main_nso_module_id[5],
+                    meta.main_nso_module_id[6], meta.main_nso_module_id[7]);
+                buildId = hex;
+            }
+        }
+    }
+
+    serviceClose(&dmntSrv);
+    return buildId;
 }
 
 std::vector<uint64_t> getInstalledGameTids() {

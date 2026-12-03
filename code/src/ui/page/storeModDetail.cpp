@@ -844,12 +844,19 @@ void StoreModDetail::startDownload(bool updateMode) {
             stagedPath = extractDir;
             isZip = false;
         } else if (targetFile.isRawCheatTxt) {
-            // Package raw Atmosphere cheat .txt into contents/<TID>/cheats/<build_id>.txt (lowercase hex matching dmnt)
+            // Package raw Atmosphere cheat .txt into contents/<TID>/cheats/<BUILD_ID>.txt (uppercase 16-hex stem)
             std::string cheatName = textClean::sanitizeFat32Name(targetFile.fileName, 64, false, true);
             if (cheatName.empty() || cheatName.size() < 4 || cheatName.compare(cheatName.size() - 4, 4, ".txt") != 0) {
                 cheatName = (targetFile.buildId.empty() ? "cheat" : targetFile.buildId) + ".txt";
             }
-            for (char& c : cheatName) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (cheatName.size() > 4) {
+                for (size_t k = 0; k + 4 < cheatName.size(); ++k) {
+                    cheatName[k] = static_cast<char>(std::toupper(static_cast<unsigned char>(cheatName[k])));
+                }
+                for (size_t k = cheatName.size() - 4; k < cheatName.size(); ++k) {
+                    cheatName[k] = static_cast<char>(std::tolower(static_cast<unsigned char>(cheatName[k])));
+                }
+            }
             std::string cheatDir = extractDir + "/contents/" + gameTid + "/cheats";
             if (!fs::ensureDir(cheatDir) || !fs::moveFile(tempPath, cheatDir + "/" + cheatName)) {
                 fs::deleteFile(tempPath);

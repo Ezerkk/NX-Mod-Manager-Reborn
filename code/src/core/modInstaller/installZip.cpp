@@ -271,6 +271,9 @@ InstallResult installFromZip(const ModInfo& mod, const GameInfo& game, ModGameTy
                 break;
             }
             writtenFiles.push_back(modFiles[i].targetPath);
+            if (cheatSanitizer::cleanupBrokenTogglesForCheatPath(modFiles[i].targetPath)) {
+                appLog::info("Installer", "Removed empty/corrupt toggles.txt next to " + modFiles[i].targetPath);
+            }
             appLog::info("Installer", "Installed cheat: " + modFiles[i].targetPath + " (" + std::to_string(payload.size()) + " B)");
             ++copiedFiles;
             if (progressCb) progressCb({false, copiedFiles, totalFiles, fileName, 0, 0});
@@ -294,6 +297,9 @@ InstallResult installFromZip(const ModInfo& mod, const GameInfo& game, ModGameTy
                 break;
             }
             if (modFiles[i].action == ZipFileAction::MergeCheat) {
+                if (cheatSanitizer::cleanupBrokenTogglesForCheatPath(modFiles[i].targetPath)) {
+                    appLog::info("Installer", "Removed empty/corrupt toggles.txt next to " + modFiles[i].targetPath);
+                }
                 appLog::info("Installer", "Merged cheat: " + modFiles[i].targetPath + " (" + std::to_string(payload.size()) + " B)");
             }
             ++copiedFiles;

@@ -54,6 +54,13 @@ std::string getVersion(uint64_t appId);
 int64_t getInstalledUpdateVersion(uint64_t appId);
 
 /**
+ * @brief 通过 Atmosphere dmnt:cht 查询当前正在运行游戏的精确 16 位大写 Build ID（仅当运行中的程序与 appId 匹配时返回）
+ * @param appId 游戏 appId
+ * @return 16 位大写十六进制 Build ID，未运行或不匹配时返回空字符串
+ */
+std::string getRunningBuildId(uint64_t appId);
+
+/**
  * @brief 枚举 Switch 上所有已安装的游戏 TID（过滤非游戏应用）
  * @return 已安装游戏的 TID 列表
  */

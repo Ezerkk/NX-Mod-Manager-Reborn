@@ -17,6 +17,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <map>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -109,16 +110,44 @@ private:
         std::string attribution;
     };
 
+    struct CheatRepoSource {
+        std::string repo;
+        std::string branch;
+        bool isMirror = false;
+    };
+
     std::string getRepo() const;
     std::string getBranch() const;
+    std::vector<CheatRepoSource> getRepoSources() const;
 
-    /** @brief Fetch a small JSON file from raw.githubusercontent.com with tiny RAM LRU cache */
+    /** @brief Fetch a JSON file from a specific GitHub repo via raw.githubusercontent.com with bounded RAM LRU cache */
+    bool fetchRawJsonFromRepoCached(
+        const std::string& repo,
+        const std::string& branch,
+        const std::string& relPath,
+        std::string& outBody,
+        long& outHttpStatus,
+        std::stop_token token);
+
+    /** @brief Fetch a JSON file from the primary configured repo */
     bool fetchRawJsonCached(const std::string& relPath, std::string& outBody, long& outHttpStatus, std::stop_token token);
 
-    /** @brief Map Build ID <-> human-readable game version hint from versions/<TID>.json */
+    /** @brief Collect & merge cheat blocks for a sourceDir across all active cheat DB repos */
+    void collectSourceDirCheats(
+        const std::string& sourceDir,
+        const std::string& tidUpper,
+        bool skipRedundantMirrorSubdirs,
+        std::map<std::string, std::vector<cheatSanitizer::CheatBlock>>& outByBid,
+        std::unordered_map<std::string, size_t>& outDroppedByBid,
+        std::string& outAttribution,
+        bool& outAnyNetworkSuccess,
+        bool& outAnyNotFound,
+        std::stop_token token);
+
+    /** @brief Map Build ID <-> human-readable game version hint from versions/<TID>.json across active repos */
     BuildVersionInfo fetchBuildVersionInfo(const std::string& tidUpper, std::stop_token token);
 
-    /** @brief Collect & merge all Build IDs across cheats/, cheats_gbatemp/, cheats_gfx/ into Atmosphere-valid files */
+    /** @brief Collect & merge all Build IDs across cheats/, cheats_gbatemp/, cheats_gfx/ and mirror DB into Atmosphere-valid files */
     AllVersionsPack buildAllVersionsPack(const std::string& tidUpper, std::stop_token token);
 
     std::mutex m_cacheMutex;

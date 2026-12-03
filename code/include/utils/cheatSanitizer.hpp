@@ -56,4 +56,17 @@ SanitizeResult sanitizeText(const std::string& rawText);
 /** @brief Merge existing cheat .txt and incoming cheat .txt (deduplicated, Atmosphere-compliant) */
 SanitizeResult mergeTexts(const std::string& existingText, const std::string& incomingText);
 
+/**
+ * @brief Validate Atmosphere / EdiZon toggles.txt syntax (matches dmnt_cheat_api ParseCheatToggles).
+ * Returns false for 0-byte, >= 64KB, or malformed toggles files that would make dmnt:cht abort loading.
+ */
+bool isValidTogglesFile(const std::string& rawText);
+
+/**
+ * @brief Given an installed cheat file path (.../cheats/<BID>.txt), delete sibling toggles.txt
+ * ONLY if it exists and is empty (0 bytes) or corrupted/unparseable by Atmosphere dmnt:cht.
+ * Preserves valid non-empty toggles.txt files untouched. Returns true if a broken file was removed.
+ */
+bool cleanupBrokenTogglesForCheatPath(const std::string& cheatTxtPath);
+
 } // namespace cheatSanitizer

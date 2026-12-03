@@ -10,6 +10,7 @@
 #include "core/device.hpp"
 #include "store/storeProviderRegistry.hpp"
 #include "store/tidMap.hpp"
+#include "utils/cheatSanitizer.hpp"
 #include "utils/format.hpp"
 #include "utils/fsHelper.hpp"
 #include "utils/gameNacp.hpp"
@@ -323,7 +324,20 @@ std::string collectActiveCheatsSummary() {
             std::string full = cheatsDir + "/" + fname;
             struct stat st{};
             long long sz = (stat(full.c_str(), &st) == 0) ? static_cast<long long>(st.st_size) : -1;
-            std::string kindTag = (fname == "toggles.txt" || fname == "TOGGLES.TXT") ? " [EdiZon toggles]" : "";
+            std::string kindTag;
+            if (fname == "toggles.txt" || fname == "TOGGLES.TXT") {
+                if (sz <= 0) {
+                    kindTag = " [EdiZon toggles - EMPTY]";
+                } else if (sz >= 65536) {
+                    kindTag = " [EdiZon toggles - OVER 64KB!]";
+                } else {
+                    auto bytes = fs::readFile(full);
+                    std::string text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+                    kindTag = cheatSanitizer::isValidTogglesFile(text) ? " [EdiZon toggles]" : " [EdiZon toggles - CORRUPT!]";
+                }
+            } else if (sz >= 65536) {
+                kindTag = " [OVER 64KB - REJECTED BY AMS!]";
+            }
             out += "  - " + tid + "/cheats/" + fname + " (" + std::to_string(sz) + " B)" + kindTag + verTag + "\n";
             if (++shown >= kMaxEntries) break;
         }

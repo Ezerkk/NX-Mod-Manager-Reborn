@@ -60,6 +60,9 @@ namespace config {
     constexpr const char* cheatsDbRepo           = "CostelaCNX/switch-cheats-db";
     constexpr const char* cheatsDbBranch         = "master";
     constexpr const char* cheatsDbGithubUrl      = "https://github.com/CostelaCNX/switch-cheats-db";
+    constexpr const char* cheatsDbMirrorRepo     = "sthetix/nx-cheats-db";
+    constexpr const char* cheatsDbMirrorBranch   = "main";
+    constexpr const char* cheatsDbMirrorGithubUrl = "https://github.com/sthetix/nx-cheats-db";
     constexpr const char* cucholixRepo           = "cucholix/NX-IPS-romfs-compilation";
     constexpr const char* cucholixBranch         = "main";
     constexpr const char* cucholixGithubUrl      = "https://github.com/cucholix/NX-IPS-romfs-compilation";

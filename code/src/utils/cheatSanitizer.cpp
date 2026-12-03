@@ -3,9 +3,11 @@
  */
 
 #include "utils/cheatSanitizer.hpp"
+#include "utils/fsHelper.hpp"
 
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <unordered_set>
 
 namespace cheatSanitizer {
@@ -37,6 +39,37 @@ std::string trimAscii(const std::string& s) {
     size_t end = s.size();
     while (end > start && isAsciiSpace(s[end - 1])) --end;
     return s.substr(start, end - start);
+}
+
+/** @brief Normalize UTF-8 non-breaking spaces (U+00A0) to ASCII space and strip BOM/ZWSP */
+std::string normalizeUnicodeSpaces(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size(); ) {
+        unsigned char c = static_cast<unsigned char>(s[i]);
+        // UTF-8 NBSP: C2 A0 -> ASCII space
+        if (c == 0xC2 && i + 1 < s.size() && static_cast<unsigned char>(s[i + 1]) == 0xA0) {
+            out.push_back(' ');
+            i += 2;
+            continue;
+        }
+        // UTF-8 BOM (EF BB BF) or ZWSP (E2 80 8B) -> strip
+        if (c == 0xEF && i + 2 < s.size() &&
+            static_cast<unsigned char>(s[i + 1]) == 0xBB &&
+            static_cast<unsigned char>(s[i + 2]) == 0xBF) {
+            i += 3;
+            continue;
+        }
+        if (c == 0xE2 && i + 2 < s.size() &&
+            static_cast<unsigned char>(s[i + 1]) == 0x80 &&
+            static_cast<unsigned char>(s[i + 2]) == 0x8B) {
+            i += 3;
+            continue;
+        }
+        out.push_back(static_cast<char>(c));
+        ++i;
+    }
+    return out;
 }
 
 /** @brief Truncate a UTF-8 string cleanly to at most maxBytes without splitting a multibyte codepoint */
@@ -229,7 +262,7 @@ std::vector<CheatBlock> parseBlocks(const std::string& rawText, size_t* outDropp
         std::string line = (nl == std::string::npos) ? rawText.substr(pos) : rawText.substr(pos, nl - pos);
         pos = (nl == std::string::npos) ? rawText.size() : nl + 1;
 
-        std::string trimmed = trimAscii(line);
+        std::string trimmed = trimAscii(normalizeUnicodeSpaces(line));
         if (trimmed.empty()) continue;
 
         if (trimmed.front() == '[' || trimmed.front() == '{') {
@@ -374,6 +407,67 @@ SanitizeResult mergeTexts(const std::string& existingText, const std::string& in
     res.droppedInvalid += (d1 + d2);
     res.modified = (res.txtContent != existingText);
     return res;
+}
+
+bool isValidTogglesFile(const std::string& rawText) {
+    // Reject empty (0-byte) or >= 64KB toggles.txt (Atmosphere rejects >= 64KB and empty files carry no state)
+    if (rawText.empty() || rawText.size() >= MAX_FILE_BYTES) return false;
+
+    const size_t len = rawText.size();
+    size_t i = 0;
+    size_t entryCount = 0;
+
+    while (i < len) {
+        if (isAsciiSpace(rawText[i])) {
+            ++i;
+            continue;
+        }
+        if (rawText[i] != '[') return false;
+
+        size_t j = i + 1;
+        while (j < len && rawText[j] != ']') ++j;
+        if (j >= len) return false;
+        if ((j - i - 1) > MAX_TITLE_BYTES) return false;
+
+        i = j + 1;
+        while (i < len && isAsciiSpace(rawText[i])) ++i;
+        if (i >= len) return false;
+
+        j = i;
+        while (j < len && !isAsciiSpace(rawText[j])) ++j;
+        size_t tokLen = j - i;
+        if (tokLen == 0 || tokLen >= 8) return false;
+
+        std::string tok = toLowerAscii(rawText.substr(i, tokLen));
+        if (tok != "1" && tok != "0" && tok != "true" && tok != "false" && tok != "on" && tok != "off") {
+            return false;
+        }
+        ++entryCount;
+        i = j;
+    }
+
+    return entryCount > 0;
+}
+
+bool cleanupBrokenTogglesForCheatPath(const std::string& cheatTxtPath) {
+    if (!isAtmosphereCheatTxtPath(cheatTxtPath)) return false;
+    size_t slash = cheatTxtPath.rfind('/');
+    if (slash == std::string::npos) return false;
+
+    std::string togglesPath = cheatTxtPath.substr(0, slash + 1) + "toggles.txt";
+    if (!fs::fileExists(togglesPath)) return false;
+
+    int64_t sz = fs::getFileSize(togglesPath);
+    if (sz <= 0 || sz >= static_cast<int64_t>(MAX_FILE_BYTES)) {
+        return fs::deleteFile(togglesPath);
+    }
+
+    auto bytes = fs::readFile(togglesPath);
+    std::string text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    if (!isValidTogglesFile(text)) {
+        return fs::deleteFile(togglesPath);
+    }
+    return false;
 }
 
 } // namespace cheatSanitizer
