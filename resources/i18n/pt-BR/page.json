@@ -497,9 +497,9 @@
     "deleteModFailed": "Falha ao excluir: {}\nExcluído: {} / {}\nCódigo de erro: {}",
     "mainMenuTitle": "Opções do Menu",
     "assistFeatures": "Utilitários",
-    "assistFeaturesDesc": "Use utilitários para gerenciar os mods do jogo atual\n - Limpeza Forçada\n - Desativar Mods",
+    "assistFeaturesDesc": "Use utilitários para gerenciar os mods do jogo atual\n - Desinstalar Todos os Mods\n - Sortear Mod Aleatório\n - Limpeza Forçada\n - Desativar Mods",
     "localAdd": "Adição Local",
-    "localAddDesc": "Adicione mods da área temporária local à lista atual\n - Selecionar Mod\n - Transferência MTP\n - Transferência FTP",
+    "localAddDesc": "Adicione mods da área temporária ou de /mods/ à lista atual\n - Selecionar Mod\n - Importar de /mods\n - Transferência MTP\n - Transferência FTP",
     "selectModDesc": "Selecione e adicione mods da área temporária à lista atual",
     "editSubmenu": "Editar Projeto",
     "editSubmenuDesc": "Personalize o conteúdo do mod\n - Nome de exibição\n - Restaurar nome\n - Tipo de mod\n - Descrição do mod\n - Versão do mod\n - Versão compatível\n - Autor do mod",
@@ -541,6 +541,19 @@
     "conflictOverwriteBackup": "Substituir (Backup)",
     "installMergedNote": "Mesclado automaticamente: {} arquivo(s) (RSTB)",
     "installSkippedNote": "Mantido existente em conflito: {} arquivo(s)",
-    "installOverwrittenNote": "Substituído com backup reversível: {} arquivo(s)"
+    "installOverwrittenNote": "Substituído com backup reversível: {} arquivo(s)",
+    "importSmm": "Importar de /mods",
+    "importSmmDesc": "Importa mods da pasta /mods/ (SimpleModManager / SimpleModDownloader) direto para este jogo\n - Move os arquivos instantaneamente sem duplicar espaço no cartão SD\n - Detecta automaticamente a pasta deste jogo por TID ou nome",
+    "importSmmTitle": "Importar de /mods",
+    "importSmmEmpty": "Nenhum mod encontrado na pasta /mods/ do cartão SD.",
+    "importSmmConfirm": "Mover {} mod(s) de /mods/ para este jogo no gerenciador?",
+    "importSmmSuccess": "{} mod(s) importado(s) de /mods/ com sucesso!",
+    "uninstallAll": "Desinstalar Todos os Mods",
+    "uninstallAllDesc": "Desinstala em lote todos os mods instalados deste jogo de forma limpa\n - Restaura backups de conflito na ordem correta\n - Preserva mods instalados manualmente fora do gerenciador",
+    "uninstallAllConfirm": "Desinstalar todos os {} mod(s) instalados deste jogo?",
+    "uninstallAllProgress": "Desinstalando mods ({}/{})...",
+    "uninstallAllSuccess": "{} mod(s) desinstalado(s) com sucesso!\nTempo decorrido: {}",
+    "randomMod": "Sortear Mod Aleatório",
+    "randomModDesc": "Escolhe aleatoriamente um mod não instalado desta lista e abre a confirmação de instalação"
   }
 }

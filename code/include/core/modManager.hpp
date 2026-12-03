@@ -58,6 +58,32 @@ public:
      */
     static int addModsFormTransit(const std::string& dirPath, const std::vector<fs::DirEntry>& selectedMods);
 
+    /** @brief Legacy SimpleModManager (/mods/<Game>/) discovered folder entry */
+    struct LegacyModSource {
+        std::string gameDirName;
+        std::string fullDirPath;
+        std::vector<fs::DirEntry> mods;
+    };
+
+    /**
+     * @brief Scan /mods/ (SimpleModManager/SimpleModDownloader root) for importable mods.
+     *        Returns game-matching folders first (outExactMatch=true), or all non-empty folders as fallback.
+     */
+    static std::vector<LegacyModSource> scanLegacyModsDir(
+        const std::string& gameTid,
+        const std::string& displayName,
+        const std::string& englishName,
+        bool* outExactMatch = nullptr);
+
+    /**
+     * @brief Move selected mod directories/archives from an arbitrary directory (e.g. /mods/<Game>) into this game.
+     * @return Number of mods successfully imported
+     */
+    int importModsFromDirectory(const std::string& sourceDir, const std::vector<fs::DirEntry>& selectedMods);
+
+    /** @brief Count how many mods in this game are currently installed */
+    int installedModCount() const;
+
     /**
      * @brief 将选中的中转站 mod 移动到当前游戏目录，构造 ModInfo 并加入 m_mods
      * @param selectedMods 选中的中转站 mod 列表

@@ -15,6 +15,7 @@ namespace config {
     // ── MOD路径 ──
 
     constexpr const char* modsRoot     = "/mods2/";
+    constexpr const char* legacyModsRoot = "/mods";
     constexpr const char* gameInfoPath = "/mods2/gameInfo.json";
     constexpr const char* modInfoFile       = "/modInfo.json";
     constexpr const char* refCountFile      = "/modFileRefCount.json";

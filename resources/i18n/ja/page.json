@@ -518,9 +518,9 @@
 
     "mainMenuTitle": "メニューのオプション",
     "assistFeatures": "ユーティリティ",
-    "assistFeaturesDesc": "ユーティリティを使用して現在のゲームのMODを管理します\n - 強制クリーン\n - MODを無効にする",
+    "assistFeaturesDesc": "ユーティリティを使用して現在のゲームのMODを管理します\n - すべてのMODをアンインストール\n - ランダムにMODを選択\n - 強制クリーン\n - MODを無効にする",
     "localAdd": "ローカル追加",
-    "localAddDesc": "現在のリストに最寄りの転送ステーションを追加するには、このページで\uE0E7を使用すると、ローカル追加に素早く移動できます\n - MODを選択\n - MTP転送\n - FTP転送",
+    "localAddDesc": "転送エリアや /mods/ から現在のリストへMODを追加します\n - MODを選択\n - /mods からインポート\n - MTP転送\n - FTP転送",
     "selectModDesc": "転送ステーションからMODを選択し、現在のリストに追加する",
     "editSubmenu": "プロジェクトを編集",
     "editSubmenuDesc": "MODコンテンツのカスタマイズ\n - 表示名\n - 名前を復元する\n - MODの種類\n - MODの説明\n - Modのバージョン\n - 対応バージョン\n - MODの作者",
@@ -563,6 +563,19 @@
     "conflictOverwriteBackup": "上書き(バックアップ)",
     "installMergedNote": "自動マージ済み: {} 件 (RSTB)",
     "installSkippedNote": "競合ファイルを保持: {} 件",
-    "installOverwrittenNote": "バックアップ付きで上書き: {} 件"
+    "installOverwrittenNote": "バックアップ付きで上書き: {} 件",
+    "importSmm": "/mods からインポート",
+    "importSmmDesc": "SDカードの /mods/（SimpleModManager / SimpleModDownloader）からMODを直接インポートします\n - SD容量を消費せず即座に移動します\n - TIDやゲーム名から対象フォルダを自動検出します",
+    "importSmmTitle": "/mods からインポート",
+    "importSmmEmpty": "SDカードの /mods/ フォルダ内にMODが見つかりませんでした。",
+    "importSmmConfirm": "/mods/ から {} 件のMODをこのゲームへ移動しますか？",
+    "importSmmSuccess": "/mods/ から {} 件のMODをインポートしました！",
+    "uninstallAll": "すべてのMODをアンインストール",
+    "uninstallAllDesc": "このゲームにインストール済みのMODをまとめて安全にアンインストールします\n - 競合バックアップを正しい順序で復元します\n - 管理外の外部MODは保持されます",
+    "uninstallAllConfirm": "インストール済みの {} 件のMODをすべてアンインストールしますか？",
+    "uninstallAllProgress": "MODをアンインストール中 ({}/{})...",
+    "uninstallAllSuccess": "{} 件のMODをアンインストールしました！\n経過時間: {}",
+    "randomMod": "ランダムにMODを選択",
+    "randomModDesc": "未インストールのMODをランダムに1つ選び、インストール確認を開きます"
   }
 }

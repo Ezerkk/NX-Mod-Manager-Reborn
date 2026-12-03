@@ -518,9 +518,9 @@
 
     "mainMenuTitle": "Menu Options",
     "assistFeatures": "Utilities",
-    "assistFeaturesDesc": "Use utilities to manage mods for the current game\n - Force Clean\n - Disable Mods",
+    "assistFeaturesDesc": "Use utilities to manage mods for the current game\n - Uninstall All Mods\n - Pick Random Mod\n - Force Clean\n - Disable Mods",
     "localAdd": "Local Add",
-    "localAddDesc": "Add mods from local transit station to the current list\n - Select Mod\n - MTP Transfer\n - FTP Transfer",
+    "localAddDesc": "Add mods from local transit or /mods/ to the current list\n - Select Mod\n - Import from /mods\n - MTP Transfer\n - FTP Transfer",
     "selectModDesc": "Select and add mods from the transit station to the current list",
     "editSubmenu": "Edit Project",
     "editSubmenuDesc": "Customize mod content\n - Display name\n - Restore name\n - Mod type\n - Mod description\n - Mod version\n - Compatible version\n - Mod author",
@@ -563,6 +563,19 @@
     "conflictOverwriteBackup": "Overwrite (Backup)",
     "installMergedNote": "Auto-merged: {} file(s) (RSTB)",
     "installSkippedNote": "Kept existing on conflict: {} file(s)",
-    "installOverwrittenNote": "Overwritten with reversible backup: {} file(s)"
+    "installOverwrittenNote": "Overwritten with reversible backup: {} file(s)",
+    "importSmm": "Import from /mods",
+    "importSmmDesc": "Import mods from the /mods/ folder (SimpleModManager / SimpleModDownloader) into this game\n - Moves files instantly without duplicating SD card space\n - Automatically detects this game's folder by TID or name",
+    "importSmmTitle": "Import from /mods",
+    "importSmmEmpty": "No mods were found inside the /mods/ folder on the SD card.",
+    "importSmmConfirm": "Move {} mod(s) from /mods/ into this game?",
+    "importSmmSuccess": "Successfully imported {} mod(s) from /mods/!",
+    "uninstallAll": "Uninstall All Mods",
+    "uninstallAllDesc": "Cleanly batch-uninstall all installed mods for this game\n - Restores conflict backups in reverse order\n - Preserves unmanaged external mods in Atmosphere",
+    "uninstallAllConfirm": "Uninstall all {} installed mod(s) for this game?",
+    "uninstallAllProgress": "Uninstalling mods ({}/{})...",
+    "uninstallAllSuccess": "Successfully uninstalled {} mod(s)!\nTime elapsed: {}",
+    "randomMod": "Pick Random Mod",
+    "randomModDesc": "Randomly picks an uninstalled mod from this list and opens the install confirmation"
   }
 }

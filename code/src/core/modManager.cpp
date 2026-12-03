@@ -8,9 +8,11 @@
 #include "utils/fsHelper.hpp"
 #include "utils/format.hpp"
 #include "utils/strSort.hpp"
+#include "utils/textClean.hpp"
 #include "common/config.hpp"
 #include <borealis/core/i18n.hpp>
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdlib>
 
@@ -327,11 +329,17 @@ int ModManager::addModsFormTransit(const std::string& dirPath, const std::vector
 }
 
 int ModManager::addModsFormTransitForModList(const std::vector<fs::DirEntry>& selectedMods) {
+    return importModsFromDirectory(config::transitDir, selectedMods);
+}
+
+int ModManager::importModsFromDirectory(const std::string& sourceDir, const std::vector<fs::DirEntry>& selectedMods) {
     int success = 0;
     const std::string& dirPath = m_game.dirPath;
+    std::string base = sourceDir;
+    while (base.size() > 1 && base.back() == '/') base.pop_back();
 
     for (const auto& mod : selectedMods) {
-        std::string src = std::string(config::transitDir) + "/" + mod.name;
+        std::string src = base + "/" + mod.name;
         std::string modDir;
 
         if (mod.isFile) {
@@ -360,6 +368,78 @@ int ModManager::addModsFormTransitForModList(const std::vector<fs::DirEntry>& se
         m_mods.push_back(std::move(info));
     }
     return success;
+}
+
+std::vector<ModManager::LegacyModSource> ModManager::scanLegacyModsDir(
+    const std::string& gameTid,
+    const std::string& displayName,
+    const std::string& englishName,
+    bool* outExactMatch) {
+    if (outExactMatch) *outExactMatch = false;
+    std::vector<LegacyModSource> allSources;
+    if (!fs::dirExists(config::legacyModsRoot)) return allSources;
+
+    auto normalizeKey = [](const std::string& s) {
+        std::string ascii = textClean::sanitizeFat32Name(s, 0, true, false);
+        if (ascii.empty()) ascii = s;
+        std::string out;
+        out.reserve(ascii.size());
+        for (unsigned char c : ascii) {
+            if (std::isalnum(c)) out.push_back(static_cast<char>(std::tolower(c)));
+        }
+        return out;
+    };
+
+    std::string tidLow = normalizeKey(gameTid);
+    std::string dispKey = normalizeKey(displayName);
+    std::string engKey = normalizeKey(englishName);
+
+    auto matchesGame = [&](const std::string& dirName) {
+        std::string dirKey = normalizeKey(dirName);
+        if (dirKey.empty()) return false;
+        if (!tidLow.empty() && dirKey.find(tidLow) != std::string::npos) return true;
+        if (dispKey.size() >= 4 && (dirKey == dispKey || dirKey.find(dispKey) != std::string::npos || dispKey.find(dirKey) != std::string::npos)) return true;
+        if (engKey.size() >= 4 && (dirKey == engKey || dirKey.find(engKey) != std::string::npos || engKey.find(dirKey) != std::string::npos)) return true;
+        return false;
+    };
+
+    std::vector<LegacyModSource> exactSources;
+    auto subDirs = fs::listSubDirs(config::legacyModsRoot);
+    std::sort(subDirs.begin(), subDirs.end());
+
+    for (const auto& sub : subDirs) {
+        if (sub.empty() || sub[0] == '.' || sub == "!temp_mods") continue;
+        std::string fullPath = std::string(config::legacyModsRoot) + "/" + sub;
+        auto rawItems = fs::listItems(fullPath, config::modFileExts);
+        std::vector<fs::DirEntry> items;
+        items.reserve(rawItems.size());
+        for (auto& item : rawItems) {
+            if (item.name.empty() || item.name[0] == '.' || item.name == "__MACOSX") continue;
+            items.push_back(std::move(item));
+        }
+        if (items.empty()) continue;
+
+        LegacyModSource entry{sub, std::move(fullPath), std::move(items)};
+        if (matchesGame(sub)) {
+            exactSources.push_back(std::move(entry));
+        } else {
+            allSources.push_back(std::move(entry));
+        }
+    }
+
+    if (!exactSources.empty()) {
+        if (outExactMatch) *outExactMatch = true;
+        return exactSources;
+    }
+    return allSources;
+}
+
+int ModManager::installedModCount() const {
+    int count = 0;
+    for (const auto& m : m_mods) {
+        if (m.isInstalled) count++;
+    }
+    return count;
 }
 
 bool ModManager::hasInstalledMod(const std::string& tidPath) {

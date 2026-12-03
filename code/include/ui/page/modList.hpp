@@ -136,6 +136,15 @@ private:
     /** @brief 从中转站添加模组 */
     void addModsFromTransit();
 
+    /** @brief Import existing SimpleModManager/SimpleModDownloader mods from /mods/ on SD */
+    void importFromSimpleModManager();
+
+    /** @brief Cleanly uninstall all currently active mods for this game */
+    void uninstallAllMods();
+
+    /** @brief Randomly select an uninstalled mod and prompt to install it */
+    void pickRandomMod();
+
     /** @brief 移除当前模组到中转站 */
     void removeModFromList();
 

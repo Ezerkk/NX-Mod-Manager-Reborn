@@ -29,10 +29,13 @@
 #include "ui/view/dialog/scrollDialog.hpp"
 #include "utils/keyboard.hpp"
 // #include "utils/pageNav.hpp"
+#include "utils/appLog.hpp"
 #include "utils/crc32.hpp"
+#include "utils/gameNacp.hpp"
 #include <borealis/core/cache_helper.hpp>
 #include <chrono>
 #include <climits>
+#include <random>
 #include <yoga/Yoga.h>
 #include <switch.h>
 
@@ -884,6 +887,191 @@ void ModList::addModsFromTransit() {
     menu.show();
 }
 
+void ModList::importFromSimpleModManager() {
+    auto& game = m_gameManager.games()[m_gameIndex];
+    std::string tid = format::appIdHex(game.appId);
+    std::string engName = game.appId ? gameNacp::getEnglishName(game.appId) : "";
+
+    bool exactMatch = false;
+    auto sources = ModManager::scanLegacyModsDir(tid, game.displayName, engName, &exactMatch);
+    if (sources.empty()) {
+        CustomDialog::show(brls::getStr("page/modList/importSmmEmpty"), {{brls::getStr("page/modList/ok"), [] { CustomDialog::close(); }}});
+        return;
+    }
+
+    struct ImportChoice {
+        std::string sourceDir;
+        fs::DirEntry entry;
+    };
+    std::vector<ImportChoice> choices;
+    ContextMultiSelectPage menu(brls::getStr("page/modList/importSmmTitle"));
+
+    bool prefixGameName = (sources.size() > 1 || !exactMatch);
+    for (const auto& src : sources) {
+        for (const auto& mod : src.mods) {
+            std::string label = prefixGameName ? ("[" + src.gameDirName + "] " + mod.name) : mod.name;
+            menu.addOption(label, src.fullDirPath);
+            choices.push_back({src.fullDirPath, mod});
+        }
+    }
+
+    menu.onConfirm([this, choices = std::move(choices)](const std::vector<int>& selected) mutable {
+        CustomDialog::show(brls::getStr("page/modList/importSmmConfirm", std::to_string(selected.size())), {
+            {brls::getStr("page/modList/cancel"), [] { CustomDialog::close(); }},
+            {brls::getStr("page/modList/confirm"), [this, choices = std::move(choices), selected] {
+                int added = 0;
+                for (int idx : selected) {
+                    if (idx < 0 || idx >= static_cast<int>(choices.size())) continue;
+                    std::vector<fs::DirEntry> one = {choices[idx].entry};
+                    added += m_modManager.importModsFromDirectory(choices[idx].sourceDir, one);
+                }
+                int newIdx = added > 0 ? finalizeModAddition(false) : -1;
+                if (added > 0) {
+                    appLog::info("ModList", "Imported " + std::to_string(added) + " mod(s) from /mods");
+                }
+
+                auto onClose = [this, added, newIdx] {
+                    CustomDialog::close([this, added, newIdx] {
+                        if (added <= 0) return;
+                        refreshAndFocus(newIdx);
+                        startMetadataLoader(false);
+                    });
+                };
+                CustomDialog::show(brls::getStr("page/modList/importSmmSuccess", std::to_string(added)), {{brls::getStr("page/modList/ok"), onClose}}, onClose);
+            }},
+        });
+    });
+
+    menu.show();
+}
+
+void ModList::uninstallAllMods() {
+    int count = m_modManager.installedModCount();
+    if (count <= 0) return;
+
+    auto onConfirm = [this] {
+        // Snapshot installed mod indices in reverse order (LIFO) for clean ConflictBackup restoration
+        std::vector<int> targets;
+        const auto& mods = m_modManager.mods();
+        for (int i = static_cast<int>(mods.size()) - 1; i >= 0; --i) {
+            if (mods[i].isInstalled) targets.push_back(i);
+        }
+        if (targets.empty()) {
+            CustomDialog::close();
+            return;
+        }
+
+        deviceControl::HomeButton::disable();
+        deviceControl::CpuBoost::enableFastLoad();
+        m_installStop = std::stop_source{};
+        auto installToken = m_installStop.get_token();
+        auto pageToken = m_stopSource.get_token();
+
+        int totalMods = static_cast<int>(targets.size());
+        ProgressDialog::show(brls::getStr("page/modList/uninstallAllProgress", "0", std::to_string(totalMods)), {}, [] {});
+
+        m_installTask = ThreadPool::instance().submitWaitable([this, targets = std::move(targets), totalMods, pageToken](std::stop_token) {
+            using Clock = std::chrono::steady_clock;
+            auto startTime = Clock::now();
+
+            std::vector<int> succeeded;
+            succeeded.reserve(targets.size());
+            std::string lastErrorMsg;
+            std::string lastErrorFile;
+            int doneMods = 0;
+
+            for (int idx : targets) {
+                std::string modName = m_modManager.mods()[idx].displayName;
+                int stepNum = doneMods + 1;
+                brls::sync([pageToken, stepNum, totalMods, modName] {
+                    if (pageToken.stop_requested()) return;
+                    ProgressDialog::setTitle(brls::getStr("page/modList/uninstallAllProgress", std::to_string(stepNum), std::to_string(totalMods)));
+                    ProgressDialog::setLeftText(modName);
+                    ProgressDialog::setRightText(std::to_string(stepNum) + " / " + std::to_string(totalMods));
+                    ProgressDialog::setMainProgress((stepNum - 1) * 100.0f / totalMods);
+                });
+
+                auto progressCb = [pageToken, stepNum, totalMods, modName](const ModInstaller::Progress& p) {
+                    int cur = p.current;
+                    int tot = p.total;
+                    std::string file = p.currentFile;
+                    brls::sync([=] {
+                        if (pageToken.stop_requested()) return;
+                        ProgressDialog::setLeftText(file.empty() ? modName : file);
+                        if (tot > 0) {
+                            float frac = (static_cast<float>(stepNum - 1) + (static_cast<float>(cur) / tot)) / totalMods;
+                            ProgressDialog::setMainProgress(frac * 100.0f);
+                        }
+                    });
+                };
+
+                auto res = m_modManager.uninstallMod(idx, progressCb);
+                if (res.success) {
+                    succeeded.push_back(idx);
+                    doneMods++;
+                } else {
+                    lastErrorMsg = res.errorMsg;
+                    lastErrorFile = res.errorFile;
+                    break;
+                }
+            }
+
+            auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - startTime).count();
+            std::string elapsed = format::elapsed(elapsedMs);
+
+            brls::sync([this, succeeded = std::move(succeeded), totalMods, lastErrorMsg = std::move(lastErrorMsg), lastErrorFile = std::move(lastErrorFile), elapsed, pageToken] {
+                deviceControl::CpuBoost::disable();
+                deviceControl::HomeButton::enable();
+                if (pageToken.stop_requested()) return;
+
+                for (int idx : succeeded) {
+                    m_modManager.setInstalled(idx, false);
+                }
+                m_gameManager.setHasInstalledMod(m_gameIndex, ModManager::hasInstalledMod(m_modManager.game().dirPath));
+                appLog::info("ModList", "Batch uninstalled " + std::to_string(succeeded.size()) + "/" + std::to_string(totalMods) + " mods");
+
+                std::string msg;
+                if (static_cast<int>(succeeded.size()) == totalMods) {
+                    msg = brls::getStr("page/modList/uninstallAllSuccess", std::to_string(succeeded.size()), elapsed);
+                } else {
+                    msg = brls::getStr("page/modList/uninstallFailed", lastErrorMsg, lastErrorFile);
+                }
+                auto onClose = [this] {
+                    CustomDialog::close([this] {
+                        m_modManager.sort();
+                        refreshAndFocus(0);
+                    });
+                };
+                CustomDialog::show(msg, {{brls::getStr("page/modList/ok"), onClose}}, onClose);
+            });
+        }, installToken);
+    };
+
+    CustomDialog::show(brls::getStr("page/modList/uninstallAllConfirm", std::to_string(count)), {
+        {brls::getStr("page/modList/cancel"), [] { CustomDialog::close(); }},
+        {brls::getStr("page/modList/confirm"), onConfirm},
+    });
+}
+
+void ModList::pickRandomMod() {
+    if (m_modManager.game().isModsDisabled) return;
+    std::vector<int> candidates;
+    const auto& mods = m_modManager.mods();
+    for (int i = 0; i < static_cast<int>(mods.size()); ++i) {
+        if (!mods[i].isInstalled) candidates.push_back(i);
+    }
+    if (candidates.empty()) return;
+
+    uint64_t seed = static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count()) ^
+                    reinterpret_cast<uintptr_t>(this);
+    std::mt19937 rng(static_cast<uint32_t>(seed ^ (seed >> 32)));
+    std::uniform_int_distribution<size_t> dist(0, candidates.size() - 1);
+    int chosen = candidates[dist(rng)];
+
+    refreshAndFocus(chosen);
+    toggleModInstall(chosen);
+}
+
 void ModList::removeModFromList() {
     int idx = m_focusedIndex;
 
@@ -1105,6 +1293,11 @@ void ModList::setupLocalAddMenu() {
     selectModItem.setBadge([]{ int n = ModManager::transitModCount(); return std::to_string(n) + " MOD"; });
     selectModItem.onSelected([this]{ addModsFromTransit(); });
 
+    auto& importSmmItem = m_localAddMenu.addAction(brls::getStr("page/modList/importSmm"), brls::getStr("page/modList/importSmmDesc"));
+    importSmmItem.setIcon(format::themedIconPath("img/menu/folder"));
+    importSmmItem.setBadge("\uE14A");
+    importSmmItem.onSelected([this]{ importFromSimpleModManager(); });
+
     auto& mtpItem = m_localAddMenu.addAction(brls::getStr("page/modList/mtpTransfer"), brls::getStr("page/modList/mtpTransferDesc"));
     mtpItem.setIcon(format::themedIconPath("img/menu/mtp"));
     mtpItem.setBadge(brls::getStr("page/addGame/menuMtpBadge"));
@@ -1128,6 +1321,24 @@ void ModList::setupLocalAddMenu() {
 
 void ModList::setupAssistFeaturesMenu() {
     m_assistFeaturesMenu.setIcon(format::themedIconPath("img/menu/otherF"));
+
+    auto& uninstallAllItem = m_assistFeaturesMenu.addAction(brls::getStr("page/modList/uninstallAll"), brls::getStr("page/modList/uninstallAllDesc"));
+    uninstallAllItem.setIcon(format::themedIconPath("img/menu/removeItem"));
+    uninstallAllItem.setDisabled([this]{
+        return m_modManager.installedModCount() == 0 || m_modManager.game().isModsDisabled;
+    });
+    uninstallAllItem.setBadge([this]{ return std::to_string(m_modManager.installedModCount()) + " MOD"; });
+    uninstallAllItem.onSelected([this]{ uninstallAllMods(); });
+
+    auto& randomModItem = m_assistFeaturesMenu.addAction(brls::getStr("page/modList/randomMod"), brls::getStr("page/modList/randomModDesc"));
+    randomModItem.setIcon(format::themedIconPath("img/menu/auto"));
+    randomModItem.setDisabled([this]{
+        return m_modManager.game().isModsDisabled ||
+               m_modManager.mods().empty() ||
+               m_modManager.installedModCount() >= static_cast<int>(m_modManager.mods().size());
+    });
+    randomModItem.setBadge("\uE14A");
+    randomModItem.onSelected([this]{ pickRandomMod(); });
 
     auto& forceCleanItem = m_assistFeaturesMenu.addAction(brls::getStr("page/modList/forceClean"), brls::getStr("page/modList/forceCleanDesc"));
     forceCleanItem.setIcon(format::themedIconPath("img/menu/clearTransferStation"));

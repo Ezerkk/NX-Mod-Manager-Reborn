@@ -518,9 +518,9 @@
 
     "mainMenuTitle": "菜单选项",
     "assistFeatures": "辅助功能",
-    "assistFeaturesDesc": "使用辅助功能管理当前游戏模组\n - 强制清理\n - 禁用模组",
+    "assistFeaturesDesc": "使用辅助功能管理当前游戏模组\n - 卸载全部模组\n - 随机选择模组\n - 强制清理\n - 禁用模组",
     "localAdd": "本地添加",
-    "localAddDesc": "从本地中转站添加模组到当前列表\n - 选择模组\n - MTP 传输\n - FTP 传输",
+    "localAddDesc": "从本地中转站或 /mods/ 添加模组到当前列表\n - 选择模组\n - 从 /mods 导入\n - MTP 传输\n - FTP 传输",
     "selectModDesc": "从中转站选取模组添加到当前列表",
     "editSubmenu": "编辑项目",
     "editSubmenuDesc": "自定义模组相关内容\n - 显示名称\n - 恢复名称\n - 模组类型\n - 模组描述\n - 模组版本\n - 适配版本\n - 模组作者",
@@ -563,6 +563,19 @@
     "conflictOverwriteBackup": "备份并覆盖",
     "installMergedNote": "已自动合并：{} 个文件 (RSTB)",
     "installSkippedNote": "已跳过并保留现有：{} 个文件",
-    "installOverwrittenNote": "已备份并覆盖：{} 个文件"
+    "installOverwrittenNote": "已备份并覆盖：{} 个文件",
+    "importSmm": "从 /mods 导入",
+    "importSmmDesc": "直接导入 SD 卡 /mods/ 目录（SimpleModManager / SimpleModDownloader）中的模组\n - 直接移动文件，不重复占用 SD 卡空间\n - 自动按 TID 或游戏名称匹配对应文件夹",
+    "importSmmTitle": "从 /mods 导入",
+    "importSmmEmpty": "在 SD 卡的 /mods/ 目录中未找到任何模组。",
+    "importSmmConfirm": "确认将 {} 个模组从 /mods/ 移入当前游戏？",
+    "importSmmSuccess": "已成功从 /mods/ 导入 {} 个模组！",
+    "uninstallAll": "卸载全部模组",
+    "uninstallAllDesc": "安全批量卸载当前游戏所有已安装的模组\n - 按逆序恢复冲突备份文件\n - 保留管理器之外手动安装的模组",
+    "uninstallAllConfirm": "确认卸载当前游戏全部 {} 个已安装的模组？",
+    "uninstallAllProgress": "正在批量卸载模组 ({}/{})...",
+    "uninstallAllSuccess": "已成功卸载 {} 个模组！\n任务耗时：{}",
+    "randomMod": "随机选择模组",
+    "randomModDesc": "从未安装的模组中随机抽取一个并打开安装确认"
   }
 }
