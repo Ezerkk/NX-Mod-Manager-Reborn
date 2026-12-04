@@ -310,6 +310,7 @@
     "loading": "Carregando...",
     "ok": "OK",
     "noMods": "Nenhum mod encontrado",
+    "noModsSwitchOnly": "Nenhum mod compatível com Switch encontrado no GameBanana.\nPressione Y para trocar para Cheats / outras fontes, ou X para ajustar filtros.",
     "loadingHint": "Carregando...",
     "titleSearch": "Busca: {}",
     "searchPlaceholder": "Buscar mod ou autor; suporta pinyin, abreviação, aproximada...",

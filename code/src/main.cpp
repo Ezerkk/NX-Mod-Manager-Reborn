@@ -31,6 +31,7 @@
 #include "ui/view/skeletonView.hpp"
 #include "ui/view/shell/capsuleHints.hpp"
 #include "utils/appLog.hpp"
+#include "utils/cheatSanitizer.hpp"
 #include "utils/gameNacp.hpp"
 #include "utils/http.hpp"
 #include "utils/pinYinCvt.hpp"
@@ -46,6 +47,7 @@ int main(int argc, char* argv[]) {
 
     Settings::load();
     appLog::init();
+    cheatSanitizer::cleanupEmptyTogglesOnSd();
 
     // 应用用户选择的语言（必须在框架加载翻译前设置）
     std::string language = Settings::getString("UI", "language", "auto");

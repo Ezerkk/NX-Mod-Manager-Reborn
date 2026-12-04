@@ -625,6 +625,11 @@ UninstallResult uninstallDir(const ModInfo& mod, const GameInfo& game, ModGameTy
             return result;
         }
         backupSession.handleFile(targetPath, refCount);
+        if (cheatSanitizer::isAtmosphereCheatTxtPath(targetPath)) {
+            if (cheatSanitizer::cleanupBrokenTogglesForCheatPath(targetPath)) {
+                appLog::info("Installer", "Removed empty/corrupt toggles.txt during uninstall: " + targetPath);
+            }
+        }
     }
 
     for (int i = static_cast<int>(scan.dirs.size()) - 1; i >= 0; --i) {

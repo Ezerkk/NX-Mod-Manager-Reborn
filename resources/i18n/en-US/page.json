@@ -310,6 +310,7 @@
     "loading": "Loading...",
     "ok": "OK",
     "noMods": "No mods found",
+    "noModsSwitchOnly": "No Switch-compatible mods found on GameBanana.\nPress Y to switch to Cheats / other sources, or X to adjust filters.",
     "loadingHint": "Loading...",
     "titleSearch": "Search: {}",
 

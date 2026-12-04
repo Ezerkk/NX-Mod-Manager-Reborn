@@ -400,6 +400,9 @@ static void performRequest(const Request& request, Response& response, void* wri
     HeaderState headerState{&response.headers, &liveStatusCode};
 
     setCommonOptions(curl, &token, isMemoryRequest, !usePool);
+    if (!request.followRedirects) {
+        curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
+    }
     if (headers) curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
     curl_easy_setopt(curl, CURLOPT_URL, request.url.c_str());
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeCallback);
@@ -420,12 +423,18 @@ static void performRequest(const Request& request, Response& response, void* wri
         curl_easy_setopt(curl, CURLOPT_POST, 1L);
         curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(request.body.size()));
         curl_easy_setopt(curl, CURLOPT_POSTFIELDS, request.body.empty() ? "" : reinterpret_cast<const char*>(request.body.data()));
+    } else if (request.method == Method::Head) {
+        curl_easy_setopt(curl, CURLOPT_NOBODY, 1L);
     }
 
     CURLcode res = curl_easy_perform(curl);
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response.statusCode);
     if (response.statusCode == 0 && liveStatusCode > 0) {
         response.statusCode = liveStatusCode;
+    }
+    char* effUrl = nullptr;
+    if (curl_easy_getinfo(curl, CURLINFO_EFFECTIVE_URL, &effUrl) == CURLE_OK && effUrl) {
+        response.effectiveUrl = effUrl;
     }
 
     response.networkCode = static_cast<int>(res);

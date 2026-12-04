@@ -314,6 +314,18 @@ std::string collectActiveCheatsSummary() {
         if (!cdir) continue;
 
         uint64_t appId = format::appIdFromHex(tid);
+        std::string gameLabel;
+        if (appId) {
+            auto meta = gameNacp::getGameNACP(appId);
+            if (!meta.name.empty()) gameLabel = meta.name;
+            else gameLabel = gameNacp::getEnglishName(appId);
+        }
+        if (gameLabel.empty()) {
+            if (auto mapped = TidMapCache::instance().findByTid(tid)) {
+                gameLabel = mapped->name;
+            }
+        }
+        std::string nameTag = gameLabel.empty() ? "" : (" (" + gameLabel + ")");
         int64_t installedVer = appId ? gameNacp::getInstalledUpdateVersion(appId) : -1;
         std::string verTag = (installedVer >= 0) ? (" [consoleUpdate=" + std::to_string(installedVer) + "]") : "";
 
@@ -338,7 +350,7 @@ std::string collectActiveCheatsSummary() {
             } else if (sz >= 65536) {
                 kindTag = " [OVER 64KB - REJECTED BY AMS!]";
             }
-            out += "  - " + tid + "/cheats/" + fname + " (" + std::to_string(sz) + " B)" + kindTag + verTag + "\n";
+            out += "  - " + tid + nameTag + "/cheats/" + fname + " (" + std::to_string(sz) + " B)" + kindTag + verTag + "\n";
             if (++shown >= kMaxEntries) break;
         }
         closedir(cdir);

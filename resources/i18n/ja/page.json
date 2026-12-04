@@ -310,6 +310,7 @@
     "loading": "読み込み中...",
     "ok": "OK",
     "noMods": "該当するMODが見つかりませんでした",
+    "noModsSwitchOnly": "GameBananaにSwitch対応MODが見つかりませんでした。\nYでチートや他のソースに切り替え、またはXでフィルターを変更できます。",
     "loadingHint": "読み込み中...",
     "titleSearch": "検索中: {}",
 

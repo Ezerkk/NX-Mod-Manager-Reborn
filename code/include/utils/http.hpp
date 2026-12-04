@@ -47,6 +47,7 @@ void resume();
 enum class Method {
     Get,  // GET 请求
     Post, // POST 请求
+    Head, // HEAD 请求（仅响应头，不下载响应体）
 };
 
 /** @brief HTTP 头字段 */
@@ -65,6 +66,7 @@ struct Request {
     std::function<bool(size_t total, size_t now)> progress; // 进度回调，返回 false 可中断
     int64_t resumeFromOffset = 0;                           // Optional HTTP Range resume byte offset
     bool freshConnect = false;                              // Force fresh TCP/TLS connection (skip idle pool)
+    bool followRedirects = true;                            // Auto-follow HTTP 3xx redirects
 };
 
 /** @brief HTTP 响应结果，只描述网络事实，不做业务成功判断 */
@@ -73,6 +75,7 @@ struct Response {
     int networkCode = 0;         // libcurl 结果码，0 表示网络层成功
     bool cancelled = false;      // 是否因 stop_token 取消
     std::string error;           // 网络层错误文本
+    std::string effectiveUrl;    // 最终请求 URL（跟随重定向后）
     std::vector<Header> headers; // 响应头，name 统一小写
     std::vector<uint8_t> body;   // 响应体（原始字节）
 

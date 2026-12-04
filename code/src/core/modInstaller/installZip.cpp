@@ -515,6 +515,11 @@ UninstallResult uninstallZip(const ModInfo& mod, const GameInfo& game, ModGameTy
         if (progressCb) progressCb({false, i + 1, totalFiles, fileName, 0, 0});
 
         backupSession.handleFile(targetPath, refCount);
+        if (cheatSanitizer::isAtmosphereCheatTxtPath(targetPath)) {
+            if (cheatSanitizer::cleanupBrokenTogglesForCheatPath(targetPath)) {
+                appLog::info("Installer", "Removed empty/corrupt toggles.txt during uninstall: " + targetPath);
+            }
+        }
     }
 
     // 遍历 dirs，倒序清理空目录

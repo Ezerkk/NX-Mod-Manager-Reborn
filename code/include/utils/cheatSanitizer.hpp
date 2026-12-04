@@ -69,4 +69,11 @@ bool isValidTogglesFile(const std::string& rawText);
  */
 bool cleanupBrokenTogglesForCheatPath(const std::string& cheatTxtPath);
 
+/**
+ * @brief Scan /atmosphere/contents/<TID>/cheats/toggles.txt and remove indisputably broken
+ * (0-byte or >= 64 KB) toggles.txt files left behind by older tools or uninstalled cheat packs.
+ * Never touches valid non-empty toggles.txt files. Returns the number of cleaned files.
+ */
+size_t cleanupEmptyTogglesOnSd();
+
 } // namespace cheatSanitizer

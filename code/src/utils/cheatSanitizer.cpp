@@ -3,11 +3,14 @@
  */
 
 #include "utils/cheatSanitizer.hpp"
+#include "utils/appLog.hpp"
 #include "utils/fsHelper.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <dirent.h>
+#include <sys/stat.h>
 #include <unordered_set>
 
 namespace cheatSanitizer {
@@ -412,38 +415,40 @@ SanitizeResult mergeTexts(const std::string& existingText, const std::string& in
 bool isValidTogglesFile(const std::string& rawText) {
     // Reject empty (0-byte) or >= 64KB toggles.txt (Atmosphere rejects >= 64KB and empty files carry no state)
     if (rawText.empty() || rawText.size() >= MAX_FILE_BYTES) return false;
+    if (rawText.find('\0') != std::string::npos) return false;
 
-    const size_t len = rawText.size();
-    size_t i = 0;
+    // Strip optional UTF-8 BOM
+    size_t pos = 0;
+    if (rawText.size() >= 3 &&
+        static_cast<unsigned char>(rawText[0]) == 0xEF &&
+        static_cast<unsigned char>(rawText[1]) == 0xBB &&
+        static_cast<unsigned char>(rawText[2]) == 0xBF) {
+        pos = 3;
+    }
+
     size_t entryCount = 0;
+    while (pos < rawText.size()) {
+        size_t nl = rawText.find('\n', pos);
+        std::string line = (nl == std::string::npos) ? rawText.substr(pos) : rawText.substr(pos, nl - pos);
+        pos = (nl == std::string::npos) ? rawText.size() : nl + 1;
 
-    while (i < len) {
-        if (isAsciiSpace(rawText[i])) {
-            ++i;
-            continue;
-        }
-        if (rawText[i] != '[') return false;
+        line = trimAscii(line);
+        if (line.empty()) continue;
+        if (line.front() != '[') return false;
 
-        size_t j = i + 1;
-        while (j < len && rawText[j] != ']') ++j;
-        if (j >= len) return false;
-        if ((j - i - 1) > MAX_TITLE_BYTES) return false;
+        // Use rfind(']') so valid cheat titles containing inner brackets (e.g. "[60 FPS [v1]] 1") are accepted
+        size_t closePos = line.rfind(']');
+        if (closePos == std::string::npos || closePos == 0) return false;
+        if ((closePos - 1) > MAX_TITLE_BYTES) return false;
 
-        i = j + 1;
-        while (i < len && isAsciiSpace(rawText[i])) ++i;
-        if (i >= len) return false;
+        std::string rest = trimAscii(line.substr(closePos + 1));
+        if (rest.empty() || rest.size() >= 8) return false;
 
-        j = i;
-        while (j < len && !isAsciiSpace(rawText[j])) ++j;
-        size_t tokLen = j - i;
-        if (tokLen == 0 || tokLen >= 8) return false;
-
-        std::string tok = toLowerAscii(rawText.substr(i, tokLen));
+        std::string tok = toLowerAscii(rest);
         if (tok != "1" && tok != "0" && tok != "true" && tok != "false" && tok != "on" && tok != "off") {
             return false;
         }
         ++entryCount;
-        i = j;
     }
 
     return entryCount > 0;
@@ -468,6 +473,35 @@ bool cleanupBrokenTogglesForCheatPath(const std::string& cheatTxtPath) {
         return fs::deleteFile(togglesPath);
     }
     return false;
+}
+
+size_t cleanupEmptyTogglesOnSd() {
+    static const char* kContentsDir = "/atmosphere/contents";
+    DIR* dir = opendir(kContentsDir);
+    if (!dir) return 0;
+
+    size_t cleaned = 0;
+    while (struct dirent* ent = readdir(dir)) {
+        if (!ent->d_name || ent->d_name[0] == '.') continue;
+        std::string tid(ent->d_name);
+        if (tid.size() != 16) continue;
+
+        std::string cheatsDir = std::string(kContentsDir) + "/" + tid + "/cheats";
+        std::string togglesPath = cheatsDir + "/toggles.txt";
+        struct stat st{};
+        if (stat(togglesPath.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
+
+        if (st.st_size <= 0 || st.st_size >= static_cast<off_t>(MAX_FILE_BYTES)) {
+            if (fs::deleteFile(togglesPath)) {
+                appLog::info("Cheats", "Auto-removed broken toggles.txt (" +
+                             std::to_string(static_cast<long long>(st.st_size)) + " B): " + togglesPath);
+                fs::deleteEmptyDir(cheatsDir);
+                ++cleaned;
+            }
+        }
+    }
+    closedir(dir);
+    return cleaned;
 }
 
 } // namespace cheatSanitizer

@@ -290,7 +290,14 @@ void StoreModList::onPageLoaded(api::mod::ModListResult result, std::stop_token 
     }
     if (storeMods.empty()) {
         m_grid->setDataSource(nullptr);
-        m_emptyHint->setText(brls::getStr("page/storeModList/noMods"));
+        auto provider = StoreProviderRegistry::instance().activeProvider();
+        bool showSwitchOnlyHint = provider &&
+            provider->id() == StoreProviderId::GameBanana &&
+            m_manager.getSwitchOnly() &&
+            m_manager.getKeyword().empty();
+        m_emptyHint->setText(brls::getStr(showSwitchOnlyHint
+            ? "page/storeModList/noModsSwitchOnly"
+            : "page/storeModList/noMods"));
         setQueryActionsAvailable(true);
         m_emptyHint->setVisibility(brls::Visibility::VISIBLE);
         ShellState::setIndexText("0 / 0");

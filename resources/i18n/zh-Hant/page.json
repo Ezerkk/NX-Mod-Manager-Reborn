@@ -310,6 +310,7 @@
     "loading": "載入資料中...",
     "ok": "我已知曉",
     "noMods": "未找到任何模組",
+    "noModsSwitchOnly": "GameBanana 暫未找到相容 Switch 的模組。\n可按 Y 切換至金手指/其他來源，或按 X 調整篩選。",
     "loadingHint": "正在載入...",
     "titleSearch": "搜尋: {}",
 
