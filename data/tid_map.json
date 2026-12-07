@@ -1,6 +1,6 @@
 {
-  "version": 6,
-  "updated": "2026-12-03",
+  "version": 7,
+  "updated": "2026-12-07",
   "source": "https://github.com/Ezerkk/NX-Mod-Manager-Reborn",
   "games": {
     "0100F2C0115B6000": {
@@ -238,6 +238,10 @@
     "010062E01FE0C000": {
       "name": "Digimon Story Time Stranger",
       "gamebananaId": 23494
+    },
+    "01007820196A6000": {
+      "name": "Red Dead Redemption",
+      "gamebananaId": 18961
     }
   }
 }

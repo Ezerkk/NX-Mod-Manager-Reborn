@@ -977,6 +977,17 @@ StoreCategoryListResult GameBananaProvider::fetchCategories(
         return result;
     }
 
+    constexpr auto CATEGORY_CACHE_TTL = std::chrono::minutes(5);
+    constexpr size_t MAX_CATEGORY_CACHE = 24;
+    {
+        auto now = std::chrono::steady_clock::now();
+        std::lock_guard lock(m_cacheMutex);
+        auto it = m_categoryCache.find(gbId);
+        if (it != m_categoryCache.end() && (now - it->second.fetchedAt) < CATEGORY_CACHE_TTL) {
+            return it->second.result;
+        }
+    }
+
     auto resp = gbGet(std::string(GB_API_BASE) + "/Game/" + std::to_string(gbId) + "/ProfilePage", token);
     if (token.stop_requested() || !api::utils::isOk(resp)) {
         result.error = api::utils::responseErrorMessage(resp);
@@ -1005,26 +1016,27 @@ StoreCategoryListResult GameBananaProvider::fetchCategories(
 
     yyjson_doc_free(doc);
     result.success = true;
+    {
+        std::lock_guard lock(m_cacheMutex);
+        if (m_categoryCache.size() >= MAX_CATEGORY_CACHE) {
+            m_categoryCache.clear();
+        }
+        m_categoryCache[gbId] = {std::chrono::steady_clock::now(), result};
+    }
     return result;
 }
 
 /**
- * @brief Known PC-dominated multi-platform GameBanana pages where PC mods overwhelm
- *        Switch mods and querying _sName=Switch narrows the catalog server-side first.
- *        Switch-exclusive games (including newer titles like Pokemon Legends: Z-A) are
- *        NOT penalized: unknown games default to normal browsing + batch archive verification,
- *        and dynamically fall back to Switch subfeed only if a page proves PC-dominated.
- */
-/**
  * @brief Verified Switch-exclusive & dedicated "(Switch)" GameBanana game pages.
- *        These pages host Switch mods exclusively (unlike multi-platform PC/Wii U pages
- *        such as BotW 6386 or Guilty Gear Strive 11534), so skipping the page-level
- *        batch archive probe cuts page load times from ~3.5s down to ~0.4s while
- *        StoreModDetail still inspects individual file compatibility badges on open.
+ *        These pages host Switch mods exclusively (e.g. BotW Switch 6386 is separate
+ *        from BotW WiiU 5866), so skipping the page-level batch archive probe cuts
+ *        page load times from ~3.5s down to ~0.4s while StoreModDetail still inspects
+ *        individual file compatibility badges on open.
  */
 bool isKnownSwitchExclusiveGameId(int gbId) {
     static const std::unordered_set<int> kSwitchExclusiveGames = {
         7617,  // The Legend of Zelda: Tears of the Kingdom
+        6386,  // The Legend of Zelda: Breath of the Wild (Switch) [WiiU is separate ID 5866]
         20511, // The Legend of Zelda: Echoes of Wisdom
         7562,  // The Legend of Zelda: Link's Awakening
         12657, // The Legend of Zelda: Skyward Sword HD
@@ -1094,6 +1106,7 @@ bool isKnownMixedPcGameId(int gbId) {
         21640, // Sonic Racing: CrossWorlds
         23494, // Digimon Story Time Stranger
         11534, // GUILTY GEAR -STRIVE-
+        18961, // Red Dead Redemption
     };
     return kMixedPcGames.count(gbId) > 0;
 }
@@ -1287,6 +1300,29 @@ api::mod::ModListResult GameBananaProvider::fetchModList(const StoreModQuery& qu
 
     int perPage = std::clamp(query.limit, 1, 50);
     std::string sortParam = mapSortParam(query.sort);
+
+    // Fast in-memory TTL cache for repeat page opens, search resets, and Y source cycling
+    constexpr auto MODLIST_CACHE_TTL = std::chrono::minutes(3);
+    constexpr size_t MAX_MODLIST_CACHE = 24;
+    const std::string cacheKey = std::to_string(gbId) + "|" + query.gameTid + "|" +
+                                 std::to_string(query.page) + "|" + std::to_string(perPage) + "|" +
+                                 sortParam + "|" + query.categoryId + "|" + query.keyword + "|" +
+                                 (query.switchOnly ? "1" : "0");
+    {
+        auto now = std::chrono::steady_clock::now();
+        std::lock_guard lock(m_cacheMutex);
+        auto it = m_modListCache.find(cacheKey);
+        if (it != m_modListCache.end() && (now - it->second.fetchedAt) < MODLIST_CACHE_TTL) {
+            auto cached = it->second.result;
+            cached.gameName = query.gameNameHint;
+            if (query.page == 1) {
+                appLog::info("GameBanana", "Resolved " + query.gameTid + " -> gbId=" + std::to_string(gbId) +
+                             " (returned=" + std::to_string(cached.list.size()) +
+                             ", total=" + std::to_string(cached.total) + ", cached=1)");
+            }
+            return cached;
+        }
+    }
     bool mixedPcGame = isKnownMixedPcGameId(gbId);
     if (!mixedPcGame) {
         std::lock_guard lock(m_cacheMutex);
@@ -1456,6 +1492,13 @@ api::mod::ModListResult GameBananaProvider::fetchModList(const StoreModQuery& qu
 
     result.list = std::move(raw.list);
     result.success = true;
+    {
+        std::lock_guard lock(m_cacheMutex);
+        if (m_modListCache.size() >= MAX_MODLIST_CACHE) {
+            m_modListCache.clear();
+        }
+        m_modListCache[cacheKey] = {std::chrono::steady_clock::now(), result};
+    }
     if (query.page == 1) {
         appLog::info("GameBanana", "Resolved " + query.gameTid + " -> gbId=" + std::to_string(gbId) +
                      " (returned=" + std::to_string(result.list.size()) +
@@ -1598,6 +1641,33 @@ api::mod::ModDetailResult GameBananaProvider::fetchModDetail(const StoreModDetai
 bool GameBananaProvider::inspectFileStructure(api::mod::StoreFileInfo& file, std::stop_token token) {
     if (file.fileId.empty() || token.stop_requested()) return false;
 
+    constexpr auto FILE_INSPECT_TTL = std::chrono::minutes(10);
+    constexpr size_t MAX_FILE_INSPECT_CACHE = 256;
+    const std::string cacheKey = file.fileId + "|" + file.gameTidHint;
+    {
+        auto now = std::chrono::steady_clock::now();
+        std::lock_guard lock(m_cacheMutex);
+        auto it = m_fileInspectCache.find(cacheKey);
+        if (it != m_fileInspectCache.end() && (now - it->second.fetchedAt) < FILE_INSPECT_TTL) {
+            const auto& c = it->second;
+            file.compatibility = c.compatibility;
+            file.compatibilitySummary = c.compatibilitySummary;
+            file.hasRomfs = c.hasRomfs;
+            file.hasExefs = c.hasExefs;
+            file.hasExefsPatches = c.hasExefsPatches;
+            file.hasCheats = c.hasCheats;
+            file.hasPchtxt = c.hasPchtxt;
+            file.hasArcropolis = c.hasArcropolis;
+            file.hasUnrealPak = c.hasUnrealPak;
+            file.hasBareRomfs = c.hasBareRomfs;
+            file.hasPcFiles = c.hasPcFiles;
+            file.hasLooseUiIcons = c.hasLooseUiIcons;
+            file.structureChecked = true;
+            return file.compatibility == api::mod::StoreFileCompat::Compatible ||
+                   file.compatibility == api::mod::StoreFileCompat::AutoAdapt;
+        }
+    }
+
     // Live-verified GameBanana Core API endpoint returning the archive's flattened file paths
     std::string url = "https://api.gamebanana.com/Core/Item/Data?itemtype=File&itemid=" +
                       file.fileId + "&fields=aFlattenedFileList()";
@@ -1624,6 +1694,27 @@ bool GameBananaProvider::inspectFileStructure(api::mod::StoreFileInfo& file, std
     }
 
     yyjson_doc_free(doc);
+    if (file.structureChecked && file.compatibility != api::mod::StoreFileCompat::Unknown) {
+        std::lock_guard lock(m_cacheMutex);
+        if (m_fileInspectCache.size() >= MAX_FILE_INSPECT_CACHE) {
+            m_fileInspectCache.clear();
+        }
+        m_fileInspectCache[cacheKey] = {
+            std::chrono::steady_clock::now(),
+            file.compatibility,
+            file.compatibilitySummary,
+            file.hasRomfs,
+            file.hasExefs,
+            file.hasExefsPatches,
+            file.hasCheats,
+            file.hasPchtxt,
+            file.hasArcropolis,
+            file.hasUnrealPak,
+            file.hasBareRomfs,
+            file.hasPcFiles,
+            file.hasLooseUiIcons
+        };
+    }
     return file.compatibility == api::mod::StoreFileCompat::Compatible ||
            file.compatibility == api::mod::StoreFileCompat::AutoAdapt;
 }
@@ -1673,5 +1764,8 @@ void GameBananaProvider::refreshCatalog() {
     std::lock_guard lock(m_cacheMutex);
     m_gameImageUrlCache.clear();
     m_detectedMixedPcGames.clear();
-    appLog::info("GameBanana", "Cleared cached image URLs and mixed-PC flags for refresh");
+    m_categoryCache.clear();
+    m_modListCache.clear();
+    m_fileInspectCache.clear();
+    appLog::info("GameBanana", "Cleared cached mod pages, categories, file inspections, and image URLs for refresh");
 }

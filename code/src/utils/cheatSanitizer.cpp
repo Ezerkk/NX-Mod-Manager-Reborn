@@ -413,38 +413,55 @@ SanitizeResult mergeTexts(const std::string& existingText, const std::string& in
 }
 
 bool isValidTogglesFile(const std::string& rawText) {
-    // Reject empty (0-byte) or >= 64KB toggles.txt (Atmosphere rejects >= 64KB and empty files carry no state)
+    // Reject empty (0-byte), >= 64KB, or binary/null-containing toggles.txt
     if (rawText.empty() || rawText.size() >= MAX_FILE_BYTES) return false;
     if (rawText.find('\0') != std::string::npos) return false;
 
+    const size_t len = rawText.size();
+    size_t i = 0;
+
     // Strip optional UTF-8 BOM
-    size_t pos = 0;
-    if (rawText.size() >= 3 &&
+    if (len >= 3 &&
         static_cast<unsigned char>(rawText[0]) == 0xEF &&
         static_cast<unsigned char>(rawText[1]) == 0xBB &&
         static_cast<unsigned char>(rawText[2]) == 0xBF) {
-        pos = 3;
+        i = 3;
     }
 
+    // Matches Atmosphere dmnt_cheat_api ParseCheatToggles:
+    // accepts both single-line "[Cheat Name] 1" and EdiZon multi-line "[Cheat Name]\n1" / "[Cheat Name]\ntrue"
     size_t entryCount = 0;
-    while (pos < rawText.size()) {
-        size_t nl = rawText.find('\n', pos);
-        std::string line = (nl == std::string::npos) ? rawText.substr(pos) : rawText.substr(pos, nl - pos);
-        pos = (nl == std::string::npos) ? rawText.size() : nl + 1;
+    while (i < len) {
+        if (isAsciiSpace(rawText[i])) {
+            ++i;
+            continue;
+        }
+        if (rawText[i] != '[') return false;
 
-        line = trimAscii(line);
-        if (line.empty()) continue;
-        if (line.front() != '[') return false;
+        // Find the last ']' before the end of the current line (handles nested brackets in titles safely)
+        size_t lineEnd = rawText.find('\n', i + 1);
+        if (lineEnd == std::string::npos) lineEnd = len;
+        size_t closePos = std::string::npos;
+        for (size_t k = lineEnd; k > i + 1; --k) {
+            if (rawText[k - 1] == ']') {
+                closePos = k - 1;
+                break;
+            }
+        }
+        if (closePos == std::string::npos) return false;
+        if ((closePos - i - 1) > MAX_TITLE_BYTES) return false;
 
-        // Use rfind(']') so valid cheat titles containing inner brackets (e.g. "[60 FPS [v1]] 1") are accepted
-        size_t closePos = line.rfind(']');
-        if (closePos == std::string::npos || closePos == 0) return false;
-        if ((closePos - 1) > MAX_TITLE_BYTES) return false;
+        // Advance past ']' and skip any ASCII whitespace including newlines
+        i = closePos + 1;
+        while (i < len && isAsciiSpace(rawText[i])) ++i;
+        if (i >= len) return false;
 
-        std::string rest = trimAscii(line.substr(closePos + 1));
-        if (rest.empty() || rest.size() >= 8) return false;
+        size_t tokStart = i;
+        while (i < len && !isAsciiSpace(rawText[i])) ++i;
+        size_t tokLen = i - tokStart;
+        if (tokLen == 0 || tokLen >= 8) return false;
 
-        std::string tok = toLowerAscii(rest);
+        std::string tok = toLowerAscii(rawText.substr(tokStart, tokLen));
         if (tok != "1" && tok != "0" && tok != "true" && tok != "false" && tok != "on" && tok != "off") {
             return false;
         }

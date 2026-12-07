@@ -8,6 +8,7 @@
 #pragma once
 
 #include "store/modStoreProvider.hpp"
+#include <chrono>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -76,7 +77,36 @@ private:
     int searchGameBananaIdByName(const std::string& englishName, std::stop_token token);
     std::string fetchGameImageUrl(int gbId, std::stop_token token);
 
+    struct CachedCategoryList {
+        std::chrono::steady_clock::time_point fetchedAt;
+        StoreCategoryListResult result;
+    };
+
+    struct CachedModListPage {
+        std::chrono::steady_clock::time_point fetchedAt;
+        api::mod::ModListResult result;
+    };
+
+    struct CachedFileInspect {
+        std::chrono::steady_clock::time_point fetchedAt;
+        api::mod::StoreFileCompat compatibility = api::mod::StoreFileCompat::Unknown;
+        std::string compatibilitySummary;
+        bool hasRomfs = false;
+        bool hasExefs = false;
+        bool hasExefsPatches = false;
+        bool hasCheats = false;
+        bool hasPchtxt = false;
+        bool hasArcropolis = false;
+        bool hasUnrealPak = false;
+        bool hasBareRomfs = false;
+        bool hasPcFiles = false;
+        bool hasLooseUiIcons = false;
+    };
+
     mutable std::mutex m_cacheMutex;
     std::unordered_map<int, std::string> m_gameImageUrlCache;
     std::unordered_set<int> m_detectedMixedPcGames;
+    std::unordered_map<int, CachedCategoryList> m_categoryCache;
+    std::unordered_map<std::string, CachedModListPage> m_modListCache;
+    std::unordered_map<std::string, CachedFileInspect> m_fileInspectCache;
 };

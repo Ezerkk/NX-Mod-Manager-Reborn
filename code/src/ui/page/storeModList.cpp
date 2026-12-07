@@ -163,6 +163,7 @@ void StoreModList::onContentAvailable() {
 
 void StoreModList::switchSource() {
     auto next = StoreProviderRegistry::instance().cycleNextProvider();
+    appLog::info("StoreModList", "Switched source to " + next->providerKey() + " for " + m_manager.gameTid());
     updateActionHint(brls::BUTTON_Y, brls::getStr("page/storeGameList/sourceAction", next->displayName()));
     brls::Application::getGlobalHintsUpdateEvent()->fire();
     m_manager.resetFilter();
