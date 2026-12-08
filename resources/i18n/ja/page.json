@@ -410,8 +410,10 @@
     "compatSwitchAuto": "Switch対応（自動変換）",
     "compatIncompatible": "Switch非対応（romfs/exefsなし）",
     "compatIncompatiblePc": "Switch非対応（PC用MOD）",
+    "compatIncompatiblePcManager": "PC用ツール必須（BCML / UKMM）",
     "compatLooseUiIcons": "注: PNGアイコンはPCでmenu.sarcへ手動適用が必要です",
     "incompatibleDownloadWarn": "警告: このファイルはNintendo Switch非対応の構造のため、インストールに失敗する可能性が高いです。\nそれでもダウンロードしますか？",
+    "pcManagerDownloadWarn": "警告: これはBCML/UKMM/TKMM用の差分パッケージです。\nPCでマージせずにSwitchへ直接導入すると、起動不能や無限ロードの原因になります！\nそれでもダウンロードしますか？",
     "extracting": "{} を展開中..."
   },
   "modList": {

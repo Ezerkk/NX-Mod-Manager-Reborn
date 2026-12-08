@@ -100,6 +100,7 @@ private:
         bool hasUnrealPak = false;
         bool hasBareRomfs = false;
         bool hasPcFiles = false;
+        bool hasPcModManagerPkg = false;
         bool hasLooseUiIcons = false;
     };
 

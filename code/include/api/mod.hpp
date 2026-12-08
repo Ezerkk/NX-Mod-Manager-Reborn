@@ -52,6 +52,7 @@ struct StoreFileInfo {
     bool hasBareRomfs = false;
     bool hasLooseUiIcons = false;
     bool hasPcFiles = false;
+    bool hasPcModManagerPkg = false; // BCML (.bnp), UKMM (manifest.yml+meta.yml), or TKMM (.tkcl)
     std::string compatibilitySummary;
 };
 

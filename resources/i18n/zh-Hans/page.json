@@ -410,8 +410,10 @@
     "compatSwitchAuto": "兼容 Switch（自动适配）",
     "compatIncompatible": "不兼容 Switch（无 romfs/exefs）",
     "compatIncompatiblePc": "不兼容 Switch（PC 模组）",
+    "compatIncompatiblePcManager": "需电脑端工具合成（BCML / UKMM）",
     "compatLooseUiIcons": "提示：散装 PNG 图标需在电脑端手动注入 menu.sarc",
     "incompatibleDownloadWarn": "警告：该文件结构疑似不兼容 Nintendo Switch，安装大概率会失败。\n是否仍然下载？",
+    "pcManagerDownloadWarn": "警告：此文件是 BCML/UKMM/TKMM 差分包，必须先在电脑端合并导出。\n直接解压到 Switch 会导致无法启动或无限加载！\n是否仍然下载？",
     "extracting": "正在解压 {}..."
   },
   "modList": {

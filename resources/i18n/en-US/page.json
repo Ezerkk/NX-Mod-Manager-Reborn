@@ -410,8 +410,10 @@
     "compatSwitchAuto": "Switch Compatible (Auto-Adapt)",
     "compatIncompatible": "Not Switch Compatible (no romfs/exefs)",
     "compatIncompatiblePc": "Not Switch Compatible (PC mod)",
+    "compatIncompatiblePcManager": "Requires PC mod manager (BCML / UKMM)",
     "compatLooseUiIcons": "Note: loose PNG icons require manual menu.sarc injection on PC",
     "incompatibleDownloadWarn": "WARNING: This archive does not look compatible with Nintendo Switch and will likely fail to install.\nDownload anyway?",
+    "pcManagerDownloadWarn": "WARNING: This is a BCML/UKMM/TKMM differential package for PC.\nExtracting it directly onto Switch without PC merging causes crashes or infinite loading screens!\nDownload anyway?",
     "extracting": "Extracting {}..."
   },
   "modList": {

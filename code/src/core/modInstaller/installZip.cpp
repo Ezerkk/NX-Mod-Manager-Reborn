@@ -301,6 +301,8 @@ InstallResult installFromZip(const ModInfo& mod, const GameInfo& game, ModGameTy
                     appLog::info("Installer", "Removed empty/corrupt toggles.txt next to " + modFiles[i].targetPath);
                 }
                 appLog::info("Installer", "Merged cheat: " + modFiles[i].targetPath + " (" + std::to_string(payload.size()) + " B)");
+            } else {
+                appLog::info("Installer", "Merged RSTB: " + modFiles[i].targetPath + " (" + std::to_string(payload.size()) + " B Yaz0)");
             }
             ++copiedFiles;
             if (progressCb) progressCb({false, copiedFiles, totalFiles, fileName, 0, 0});

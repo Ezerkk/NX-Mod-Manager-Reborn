@@ -98,6 +98,7 @@ private:
 
     bool m_detailLoaded = false;
     bool m_layoutReady = false;
+    bool m_userSelectedFile = false;
     std::atomic<bool> m_downloading{false};
 
     void setHeader();
@@ -113,6 +114,7 @@ private:
     void loadScreenshot(int index, const std::string& url);
     void applyScreenshot(int index, imageDecoder::DecodedImage image);
     void populateFilesPanel();
+    void autoSelectBestFile();
     void inspectFileStructuresAsync();
     void updateDetail();
     void applyLocalState();

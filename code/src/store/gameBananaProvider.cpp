@@ -380,6 +380,12 @@ bool endsWithLow(const std::string& low, const char* suffix) {
     return low.size() >= slen && low.compare(low.size() - slen, slen, suffix) == 0;
 }
 
+/** @brief Detect PC mod-manager differential packages (.bnp BCML / .tkcl TKMM) that cannot be extracted directly to Switch SD */
+bool isPcModManagerArchiveFileName(const std::string& fileName) {
+    std::string low = toLowerCopy(fileName);
+    return endsWithLow(low, ".bnp") || endsWithLow(low, ".tkcl");
+}
+
 bool isKnownUnrealSwitchTid(const std::string& rawTid) {
     std::string up = rawTid;
     std::transform(up.begin(), up.end(), up.begin(), [](unsigned char c) {
@@ -479,8 +485,16 @@ void analyzeFlattenedFileList(yyjson_val* rootVal, api::mod::StoreFileInfo& file
     bool hasExplicitUltimateMods = false;
     bool hasMenuSarc = false;
     bool hasLoosePngIcons = false;
+    bool hasManifestYml = false;
+    bool hasMetaYml = false;
+    bool hasBcmlLogs = false;
     bool isSmash = isSmashUltimateTid(file.gameTidHint);
     bool isUnrealTid = isKnownUnrealSwitchTid(file.gameTidHint);
+
+    if (isPcModManagerArchiveFileName(file.fileName)) {
+        file.hasPcFiles = true;
+        file.hasPcModManagerPkg = true;
+    }
 
     for (const std::string& raw : paths) {
         std::string low = toLowerCopy(raw);
@@ -488,6 +502,21 @@ void analyzeFlattenedFileList(yyjson_val* rootVal, api::mod::StoreFileInfo& file
 
         // Skip macOS metadata entries
         if (low.find("__macosx/") != std::string::npos || low.find("/.ds_store") != std::string::npos) continue;
+
+        // Detect UKMM (manifest.yml + meta.yml with ZSTD assets) & BCML (.bnp diff logs)
+        if (low == "manifest.yml" || endsWithLow(low, "/manifest.yml")) hasManifestYml = true;
+        if (low == "meta.yml" || endsWithLow(low, "/meta.yml")) hasMetaYml = true;
+        if (low.find("logs/rstb.json") != std::string::npos ||
+            low.find("logs/actorinfo.yml") != std::string::npos ||
+            low.find("logs/texts.json") != std::string::npos ||
+            low.find("logs/gamedata.yml") != std::string::npos ||
+            low.find("logs/savedata.yml") != std::string::npos ||
+            low.find("logs/packs.json") != std::string::npos ||
+            low.find("logs/deepmerge.aamp") != std::string::npos ||
+            low.find("logs/shop.aamp") != std::string::npos ||
+            endsWithLow(low, ".bnp") || endsWithLow(low, ".tkcl")) {
+            hasBcmlLogs = true;
+        }
 
         // Check PC / non-Switch executables, UE5 PC plugins, PC mod loaders, or Windows-cooked paks
         if (endsWithLow(low, ".exe") || endsWithLow(low, ".dll") ||
@@ -579,9 +608,17 @@ void analyzeFlattenedFileList(yyjson_val* rootVal, api::mod::StoreFileInfo& file
 
     file.hasLooseUiIcons = hasLoosePngIcons && !hasMenuSarc;
 
-    bool isDirectSwitch = file.hasRomfs || file.hasExefs || file.hasExefsPatches ||
-                          file.hasCheats || file.hasPchtxt || hasExplicitUltimateMods;
-    bool isAutoAdapt = !file.hasPcFiles && (file.hasArcropolis || file.hasUnrealPak || file.hasBareRomfs);
+    bool isUkmmPkg = hasManifestYml && hasMetaYml;
+    if (hasBcmlLogs || isUkmmPkg) {
+        file.hasPcFiles = true;
+        file.hasPcModManagerPkg = true;
+    }
+
+    bool isDirectSwitch = !file.hasPcModManagerPkg &&
+                          (file.hasRomfs || file.hasExefs || file.hasExefsPatches ||
+                           file.hasCheats || file.hasPchtxt || hasExplicitUltimateMods);
+    bool isAutoAdapt = !file.hasPcFiles && !file.hasPcModManagerPkg &&
+                       (file.hasArcropolis || file.hasUnrealPak || file.hasBareRomfs);
 
     std::string summary;
     auto addTag = [&](const char* tag) {
@@ -604,7 +641,10 @@ void analyzeFlattenedFileList(yyjson_val* rootVal, api::mod::StoreFileInfo& file
         if (file.hasBareRomfs) addTag("[romfs auto]");
     } else {
         file.compatibility = api::mod::StoreFileCompat::Incompatible;
-        if (file.hasPcFiles) addTag("[PC]");
+        if (hasBcmlLogs || endsWithLow(toLowerCopy(file.fileName), ".bnp")) addTag("[BCML .bnp]");
+        else if (isUkmmPkg) addTag("[UKMM]");
+        else if (endsWithLow(toLowerCopy(file.fileName), ".tkcl")) addTag("[TKMM .tkcl]");
+        else if (file.hasPcFiles) addTag("[PC]");
     }
 
     file.compatibilitySummary = std::move(summary);
@@ -1028,15 +1068,13 @@ StoreCategoryListResult GameBananaProvider::fetchCategories(
 
 /**
  * @brief Verified Switch-exclusive & dedicated "(Switch)" GameBanana game pages.
- *        These pages host Switch mods exclusively (e.g. BotW Switch 6386 is separate
- *        from BotW WiiU 5866), so skipping the page-level batch archive probe cuts
- *        page load times from ~3.5s down to ~0.4s while StoreModDetail still inspects
- *        individual file compatibility badges on open.
+ *        These pages host Switch mods exclusively without BCML/UKMM PC-manager diff packs
+ *        (BotW 6386 is intentionally excluded because >50% of its uploads are BCML .bnp /
+ *        UKMM packages that require PC merging and must be filtered out under Switch Only).
  */
 bool isKnownSwitchExclusiveGameId(int gbId) {
     static const std::unordered_set<int> kSwitchExclusiveGames = {
         7617,  // The Legend of Zelda: Tears of the Kingdom
-        6386,  // The Legend of Zelda: Breath of the Wild (Switch) [WiiU is separate ID 5866]
         20511, // The Legend of Zelda: Echoes of Wisdom
         7562,  // The Legend of Zelda: Link's Awakening
         12657, // The Legend of Zelda: Skyward Sword HD
@@ -1162,9 +1200,11 @@ void filterSwitchCompatibleBatch(
     struct ModFileRef {
         size_t modIdx;
         std::string fileId;
+        std::string fileName;
     };
     std::vector<ModFileRef> fileRefs;
     fileRefs.reserve(mods.size() * 3);
+    std::vector<bool> modSawPc(mods.size(), false);
 
     yyjson_val* root1 = yyjson_doc_get_root(doc1);
     if (root1 && yyjson_is_arr(root1)) {
@@ -1179,13 +1219,19 @@ void filterSwitchCompatibleBatch(
             yyjson_val* fv;
             int addedForMod = 0;
             yyjson_obj_foreach(filesMap, fIdx, fMax, fk, fv) {
-                if (addedForMod >= 3) break; // Inspect up to 3 files per mod (catches multi-file & dual PC+Switch uploads)
+                if (addedForMod >= 3) break; // Inspect up to 3 non-BCML files per mod
+                std::string fname = jsonStr(fv, "_sFile");
+                if (isPcModManagerArchiveFileName(fname)) {
+                    // Reject BCML .bnp / TKMM .tkcl immediately without wasting a Core API call
+                    modSawPc[i] = true;
+                    continue;
+                }
                 std::string fid;
                 int64_t rowId = jsonInt64(fv, "_idRow", 0);
                 if (rowId > 0) fid = std::to_string(rowId);
                 else if (fk && yyjson_is_str(fk)) fid = yyjson_get_str(fk);
                 if (!fid.empty()) {
-                    fileRefs.push_back({i, std::move(fid)});
+                    fileRefs.push_back({i, std::move(fid), std::move(fname)});
                     addedForMod++;
                 }
             }
@@ -1194,14 +1240,26 @@ void filterSwitchCompatibleBatch(
     yyjson_doc_free(doc1);
 
     if (fileRefs.empty()) {
-        if (strictPcMixedGame) mods.clear();
-        if (outStats) outStats->keptCount = static_cast<int>(mods.size());
+        // If every file on this page was rejected as .bnp/.tkcl (or no files exist), drop rejected mods
+        std::vector<api::mod::ModList> kept;
+        int pcRej = 0;
+        for (size_t i = 0; i < mods.size(); ++i) {
+            if (modSawPc[i] || strictPcMixedGame) {
+                pcRej++;
+            } else {
+                kept.push_back(std::move(mods[i]));
+            }
+        }
+        mods = std::move(kept);
+        if (outStats) {
+            outStats->keptCount = static_cast<int>(mods.size());
+            outStats->pcRejectedCount = pcRej;
+        }
         return;
     }
 
     // 2. Batch query aFlattenedFileList() in chunks of up to 20 files
     std::vector<bool> modKeep(mods.size(), false);
-    std::vector<bool> modSawPc(mods.size(), false);
     std::vector<bool> modUnknownKeep(mods.size(), false);
     constexpr size_t CHUNK_SIZE = 20;
 
@@ -1244,6 +1302,7 @@ void filterSwitchCompatibleBatch(
                 yyjson_val* entryVal = yyjson_arr_get(root2, j);
                 api::mod::StoreFileInfo probe;
                 probe.gameTidHint = gameTid;
+                probe.fileName = fileRefs[offset + j].fileName;
                 if (entryVal) analyzeFlattenedFileList(entryVal, probe);
 
                 if (probe.compatibility == api::mod::StoreFileCompat::Compatible ||
@@ -1641,6 +1700,16 @@ api::mod::ModDetailResult GameBananaProvider::fetchModDetail(const StoreModDetai
 bool GameBananaProvider::inspectFileStructure(api::mod::StoreFileInfo& file, std::stop_token token) {
     if (file.fileId.empty() || token.stop_requested()) return false;
 
+    // Fast local rejection for PC mod-manager differential packages (.bnp BCML / .tkcl TKMM)
+    if (isPcModManagerArchiveFileName(file.fileName)) {
+        file.hasPcFiles = true;
+        file.hasPcModManagerPkg = true;
+        file.compatibility = api::mod::StoreFileCompat::Incompatible;
+        file.compatibilitySummary = endsWithLow(toLowerCopy(file.fileName), ".bnp") ? "[BCML .bnp]" : "[TKMM .tkcl]";
+        file.structureChecked = true;
+        return false;
+    }
+
     constexpr auto FILE_INSPECT_TTL = std::chrono::minutes(10);
     constexpr size_t MAX_FILE_INSPECT_CACHE = 256;
     const std::string cacheKey = file.fileId + "|" + file.gameTidHint;
@@ -1661,6 +1730,7 @@ bool GameBananaProvider::inspectFileStructure(api::mod::StoreFileInfo& file, std
             file.hasUnrealPak = c.hasUnrealPak;
             file.hasBareRomfs = c.hasBareRomfs;
             file.hasPcFiles = c.hasPcFiles;
+            file.hasPcModManagerPkg = c.hasPcModManagerPkg;
             file.hasLooseUiIcons = c.hasLooseUiIcons;
             file.structureChecked = true;
             return file.compatibility == api::mod::StoreFileCompat::Compatible ||
@@ -1712,6 +1782,7 @@ bool GameBananaProvider::inspectFileStructure(api::mod::StoreFileInfo& file, std
             file.hasUnrealPak,
             file.hasBareRomfs,
             file.hasPcFiles,
+            file.hasPcModManagerPkg,
             file.hasLooseUiIcons
         };
     }

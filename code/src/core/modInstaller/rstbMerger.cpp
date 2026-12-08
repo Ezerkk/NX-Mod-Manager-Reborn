@@ -93,23 +93,116 @@ bool decompressYaz0(const std::vector<uint8_t>& src, std::vector<uint8_t>& dst) 
     return dstPos == uncompSize;
 }
 
-void compressYaz0Literal(const std::vector<uint8_t>& raw, std::vector<uint8_t>& out) {
+/**
+ * @brief Fast clean-room LZ77 Yaz0 compressor (4096-byte sliding window, 3-byte hash chain).
+ *        Preserves the Yaz0 alignment header field and shrinks BotW ResourceSizeTable
+ *        (~531 KB uncompressed) down to ~260-350 KB instead of inflating it with literal blocks.
+ */
+void compressYaz0Fast(const std::vector<uint8_t>& raw, uint32_t alignment, std::vector<uint8_t>& out) {
     out.clear();
-    out.reserve(16 + raw.size() + (raw.size() + 7) / 8);
+    out.reserve(16 + raw.size() / 2 + 1024);
 
-    // Yaz0 header: magic + big-endian uncompressed size + 8 zero bytes
+    // Yaz0 header: magic + big-endian uncompressed size + big-endian alignment + 4 reserved zero bytes
     out.push_back('Y');
     out.push_back('a');
     out.push_back('z');
     out.push_back('0');
     appendU32(out, static_cast<uint32_t>(raw.size()), true);
-    for (int i = 0; i < 8; ++i) out.push_back(0);
+    appendU32(out, alignment, true);
+    appendU32(out, 0, true);
 
-    for (size_t i = 0; i < raw.size(); i += 8) {
-        out.push_back(0xFF); // 8 literal bytes follow
-        size_t chunk = std::min<size_t>(8, raw.size() - i);
-        out.insert(out.end(), raw.begin() + static_cast<ptrdiff_t>(i),
-                   raw.begin() + static_cast<ptrdiff_t>(i + chunk));
+    const size_t n = raw.size();
+    if (n == 0) return;
+
+    constexpr size_t WINDOW_SIZE = 4096;
+    constexpr size_t WINDOW_MASK = WINDOW_SIZE - 1;
+    constexpr size_t HASH_SIZE = 32768;
+    constexpr size_t HASH_MASK = HASH_SIZE - 1;
+    constexpr int MAX_CHAIN = 24;
+    constexpr size_t MAX_MATCH = 273; // 0xFF + 0x12
+
+    std::vector<int32_t> head(HASH_SIZE, -1);
+    std::vector<int32_t> prev(WINDOW_SIZE, -1);
+
+    auto hash3 = [&](size_t pos) -> size_t {
+        uint32_t v = (static_cast<uint32_t>(raw[pos]) << 16) |
+                     (static_cast<uint32_t>(raw[pos + 1]) << 8) |
+                     static_cast<uint32_t>(raw[pos + 2]);
+        return ((v * 2654435761u) >> 17) & HASH_MASK;
+    };
+
+    auto insertPos = [&](size_t pos) {
+        if (pos + 2 >= n) return;
+        size_t h = hash3(pos);
+        prev[pos & WINDOW_MASK] = head[h];
+        head[h] = static_cast<int32_t>(pos);
+    };
+
+    size_t pos = 0;
+    while (pos < n) {
+        size_t flagPos = out.size();
+        out.push_back(0);
+        uint8_t flags = 0;
+
+        for (int bit = 7; bit >= 0 && pos < n; --bit) {
+            size_t bestLen = 0;
+            size_t bestDist = 0;
+
+            if (pos + 2 < n) {
+                size_t h = hash3(pos);
+                int32_t cand = head[h];
+                size_t maxLen = std::min<size_t>(MAX_MATCH, n - pos);
+                int steps = 0;
+
+                while (cand >= 0 && steps < MAX_CHAIN) {
+                    size_t cpos = static_cast<size_t>(cand);
+                    if (pos <= cpos || (pos - cpos) > WINDOW_SIZE) break;
+
+                    if (raw[cpos + bestLen] == raw[pos + bestLen] &&
+                        raw[cpos] == raw[pos] &&
+                        raw[cpos + 1] == raw[pos + 1] &&
+                        raw[cpos + 2] == raw[pos + 2]) {
+                        size_t len = 3;
+                        while (len < maxLen && raw[cpos + len] == raw[pos + len]) {
+                            ++len;
+                        }
+                        if (len > bestLen) {
+                            bestLen = len;
+                            bestDist = pos - cpos;
+                            if (bestLen == maxLen) break;
+                        }
+                    }
+
+                    int32_t nextCand = prev[cpos & WINDOW_MASK];
+                    if (nextCand >= cand) break;
+                    cand = nextCand;
+                    ++steps;
+                }
+            }
+
+            if (bestLen >= 3) {
+                size_t disp = bestDist - 1;
+                if (bestLen <= 17) {
+                    out.push_back(static_cast<uint8_t>(((bestLen - 2) << 4) | ((disp >> 8) & 0x0F)));
+                    out.push_back(static_cast<uint8_t>(disp & 0xFF));
+                } else {
+                    out.push_back(static_cast<uint8_t>((disp >> 8) & 0x0F));
+                    out.push_back(static_cast<uint8_t>(disp & 0xFF));
+                    out.push_back(static_cast<uint8_t>(bestLen - 0x12));
+                }
+                for (size_t k = 0; k < bestLen; ++k) {
+                    insertPos(pos + k);
+                }
+                pos += bestLen;
+            } else {
+                flags |= static_cast<uint8_t>(1u << bit);
+                out.push_back(raw[pos]);
+                insertPos(pos);
+                ++pos;
+            }
+        }
+
+        out[flagPos] = flags;
     }
 }
 
@@ -198,6 +291,9 @@ bool mergeBytes(const std::vector<uint8_t>& existingData,
     if (existingData.empty() || incomingData.empty()) return false;
 
     bool wantYaz0 = isYaz0(existingData) || isYaz0(incomingData);
+    uint32_t yaz0Align = 0;
+    if (isYaz0(existingData)) yaz0Align = readBE32(existingData.data() + 8);
+    else if (isYaz0(incomingData)) yaz0Align = readBE32(incomingData.data() + 8);
 
     std::vector<uint8_t> rawA;
     std::vector<uint8_t> rawB;
@@ -283,7 +379,7 @@ bool mergeBytes(const std::vector<uint8_t>& existingData,
     }
 
     if (wantYaz0) {
-        compressYaz0Literal(mergedRaw, outMerged);
+        compressYaz0Fast(mergedRaw, yaz0Align, outMerged);
     } else {
         outMerged = std::move(mergedRaw);
     }

@@ -219,6 +219,9 @@ struct DirScanSummary {
 DirScanSummary inspectDirInstallability(const std::string& rootDir, const std::string& gameTid) {
     DirScanSummary summary;
     std::unordered_set<std::string> seenTargets;
+    bool hasManifestYml = false;
+    bool hasMetaYml = false;
+    bool hasBcmlLogs = false;
     std::vector<std::string> stack;
     stack.push_back(rootDir);
     const size_t baseLen = rootDir.size();
@@ -242,6 +245,20 @@ DirScanSummary inspectDirInstallability(const std::string& rootDir, const std::s
                     continue;
                 }
 
+                std::string lowRel = toLowerCopy(rel);
+                if (lowRel == "manifest.yml" || endsWithIgnoreCase(lowRel, "/manifest.yml")) hasManifestYml = true;
+                if (lowRel == "meta.yml" || endsWithIgnoreCase(lowRel, "/meta.yml")) hasMetaYml = true;
+                if (lowRel.find("logs/rstb.json") != std::string::npos ||
+                    lowRel.find("logs/actorinfo.yml") != std::string::npos ||
+                    lowRel.find("logs/texts.json") != std::string::npos ||
+                    lowRel.find("logs/gamedata.yml") != std::string::npos ||
+                    lowRel.find("logs/savedata.yml") != std::string::npos ||
+                    lowRel.find("logs/packs.json") != std::string::npos ||
+                    lowRel.find("logs/deepmerge.aamp") != std::string::npos ||
+                    lowRel.find("logs/shop.aamp") != std::string::npos) {
+                    hasBcmlLogs = true;
+                }
+
                 if (isPcOnlyFile(rel)) summary.hasPcOnly = true;
                 summary.allRelFiles.push_back(rel);
 
@@ -258,6 +275,9 @@ DirScanSummary inspectDirInstallability(const std::string& rootDir, const std::s
                 }
             }
         }
+    }
+    if ((hasManifestYml && hasMetaYml) || hasBcmlLogs) {
+        summary.hasPcOnly = true;
     }
     return summary;
 }

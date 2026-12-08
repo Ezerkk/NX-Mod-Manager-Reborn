@@ -36,7 +36,7 @@ include(${BOREALIS_LIBRARY}/cmake/toolchain.cmake)
 project(NX-Mod-Manager-Reborn)  # Fork project name (reflected in NACP & .nro)
 set(VERSION_MAJOR "1")                       # 主版本号
 set(VERSION_MINOR "1")                       # 次版本号
-set(VERSION_ALTER "8")                       # 修订版本号
+set(VERSION_ALTER "9")                       # 修订版本号
 set(VERSION_BUILD "0")                       # 构建号
 set(PROJECT_AUTHOR "Ezerkk")                 # 作者名 (显示在 Switch 主菜单 / hbmenu)
 set(PROJECT_ICON ${CMAKE_CURRENT_SOURCE_DIR}/resources/img/icon.jpg)  # Switch 图标 (256x256 JPG)

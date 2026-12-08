@@ -34,9 +34,12 @@ void StoreFileCard::setFile(const api::mod::StoreFileInfo& file, bool selected) 
                 if (!file.compatibilitySummary.empty()) meta += " " + file.compatibilitySummary;
                 break;
             case api::mod::StoreFileCompat::Incompatible:
-                meta = "[!] " + brls::getStr(file.hasPcFiles
-                    ? "page/storeModDetail/compatIncompatiblePc"
-                    : "page/storeModDetail/compatIncompatible");
+                meta = "[!] " + brls::getStr(file.hasPcModManagerPkg
+                    ? "page/storeModDetail/compatIncompatiblePcManager"
+                    : (file.hasPcFiles
+                        ? "page/storeModDetail/compatIncompatiblePc"
+                        : "page/storeModDetail/compatIncompatible"));
+                if (!file.compatibilitySummary.empty()) meta += " " + file.compatibilitySummary;
                 break;
             case api::mod::StoreFileCompat::Unknown:
             default:

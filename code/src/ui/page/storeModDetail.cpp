@@ -468,11 +468,96 @@ void StoreModDetail::populateFilesPanel() {
     m_rightHintCard->setVisibility(brls::Visibility::GONE);
     m_fileGrid->setVisibility(brls::Visibility::VISIBLE);
 
+    autoSelectBestFile();
+
     auto* ds = new StoreFileListDS(
         files,
         [this] { return m_manager.selectedFileIndex(); },
         [this](size_t idx) { onFileCardClicked(idx); });
     m_fileGrid->setDataSource(ds);
+}
+
+void StoreModDetail::autoSelectBestFile() {
+    if (m_userSelectedFile) return;
+    const auto& files = m_manager.getDetail().files;
+    if (files.size() <= 1) return;
+
+    auto toLow = [](const std::string& s) {
+        std::string out = s;
+        for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return out;
+    };
+
+    std::string localVer = format::cleanVersion(m_gameVersion);
+    bool localIs16 = (localVer.find("1.6") != std::string::npos);
+    bool localIs18Or19 = (localVer.find("1.8") != std::string::npos || localVer.find("1.9") != std::string::npos);
+
+    auto scoreFile = [&](const api::mod::StoreFileInfo& f) -> int {
+        int score = 0;
+        if (f.structureChecked) {
+            if (f.compatibility == api::mod::StoreFileCompat::Compatible) score += 1000;
+            else if (f.compatibility == api::mod::StoreFileCompat::AutoAdapt) score += 600;
+            else if (f.compatibility == api::mod::StoreFileCompat::Unknown) score += 200;
+            else score -= 1000;
+        }
+
+        std::string fname = toLow(f.fileName);
+        std::string desc = toLow(f.description);
+        std::string combo = fname + " " + desc;
+
+        if (f.hasPcModManagerPkg ||
+            (fname.size() >= 4 && fname.compare(fname.size() - 4, 4, ".bnp") == 0) ||
+            (fname.size() >= 5 && fname.compare(fname.size() - 5, 5, ".tkcl") == 0) ||
+            combo.find("ukmm") != std::string::npos ||
+            combo.find("bcml") != std::string::npos) {
+            score -= 1200;
+        }
+
+        // Deprioritize overhaul compatibility patches (ROTP, ALOT, Second Wind, Linkle) in favor of Vanilla/Standalone
+        if (combo.find("rotp") != std::string::npos ||
+            combo.find("relics of the past") != std::string::npos ||
+            combo.find("alot") != std::string::npos ||
+            combo.find("second wind") != std::string::npos ||
+            combo.find("linkle") != std::string::npos) {
+            score -= 250;
+        }
+
+        if (combo.find("vanilla") != std::string::npos) score += 100;
+        if (combo.find("standalone") != std::string::npos) score += 80;
+        if (combo.find("switch") != std::string::npos) score += 40;
+
+        bool mentions16 = (combo.find("1.6") != std::string::npos || combo.find("for_16") != std::string::npos || combo.find("for 16") != std::string::npos);
+        bool mentions19 = (combo.find("1.9") != std::string::npos || combo.find("1.8") != std::string::npos || combo.find("for_19") != std::string::npos || combo.find("update190") != std::string::npos);
+        if (localIs16) {
+            if (mentions16 && !mentions19) score += 120;
+            else if (mentions19 && !mentions16) score -= 220;
+        } else if (localIs18Or19) {
+            if (mentions19 && !mentions16) score += 120;
+            else if (mentions16 && !mentions19) score -= 220;
+        }
+
+        return score;
+    };
+
+    size_t bestIdx = 0;
+    int bestScore = scoreFile(files[0]);
+    for (size_t i = 1; i < files.size(); ++i) {
+        int s = scoreFile(files[i]);
+        if (s > bestScore) {
+            bestScore = s;
+            bestIdx = i;
+        }
+    }
+
+    size_t prev = m_manager.selectedFileIndex();
+    if (bestIdx != prev) {
+        m_manager.setSelectedFileIndex(bestIdx);
+        updateDetail();
+        if (m_fileGrid && m_fileGrid->getVisibility() == brls::Visibility::VISIBLE) {
+            m_fileGrid->reloadItem(prev);
+            m_fileGrid->reloadItem(bestIdx);
+        }
+    }
 }
 
 void StoreModDetail::inspectFileStructuresAsync() {
@@ -503,6 +588,7 @@ void StoreModDetail::inspectFileStructuresAsync() {
                 if (i >= liveFiles.size()) return;
                 liveFiles[i] = std::move(inspected);
                 m_fileGrid->reloadItem(i);
+                autoSelectBestFile();
             });
         }
     }, token);
@@ -588,6 +674,7 @@ void StoreModDetail::showChangelogDialog() {
 void StoreModDetail::onFileCardClicked(size_t fileIndex) {
     auto& files = m_manager.getDetail().files;
     if (fileIndex >= files.size()) return;
+    m_userSelectedFile = true;
     size_t prev = m_manager.selectedFileIndex();
     m_manager.setSelectedFileIndex(fileIndex);
     if (prev != fileIndex) {
@@ -625,9 +712,14 @@ void StoreModDetail::showDownloadConfirmDialog() {
     size_t idx = std::min(m_manager.selectedFileIndex(), detail.files.size() - 1);
     const auto& file = detail.files[idx];
 
-    std::string prompt = (file.structureChecked && file.compatibility == api::mod::StoreFileCompat::Incompatible)
-        ? brls::getStr("page/storeModDetail/incompatibleDownloadWarn")
-        : brls::getStr("page/storeModDetail/confirmDownload");
+    std::string prompt;
+    if (file.structureChecked && file.compatibility == api::mod::StoreFileCompat::Incompatible) {
+        prompt = brls::getStr(file.hasPcModManagerPkg
+            ? "page/storeModDetail/pcManagerDownloadWarn"
+            : "page/storeModDetail/incompatibleDownloadWarn");
+    } else {
+        prompt = brls::getStr("page/storeModDetail/confirmDownload");
+    }
     if (!file.fileName.empty()) {
         prompt += "\n\n" + file.fileName;
         if (file.fileSize > 0) prompt += " (" + format::fileSize(file.fileSize) + ")";
@@ -639,9 +731,12 @@ void StoreModDetail::showDownloadConfirmDialog() {
                 prompt += "\n[AUTO] " + brls::getStr("page/storeModDetail/compatSwitchAuto");
                 if (!file.compatibilitySummary.empty()) prompt += " " + file.compatibilitySummary;
             } else if (file.compatibility == api::mod::StoreFileCompat::Incompatible) {
-                prompt += "\n[!] " + brls::getStr(file.hasPcFiles
-                    ? "page/storeModDetail/compatIncompatiblePc"
-                    : "page/storeModDetail/compatIncompatible");
+                prompt += "\n[!] " + brls::getStr(file.hasPcModManagerPkg
+                    ? "page/storeModDetail/compatIncompatiblePcManager"
+                    : (file.hasPcFiles
+                        ? "page/storeModDetail/compatIncompatiblePc"
+                        : "page/storeModDetail/compatIncompatible"));
+                if (!file.compatibilitySummary.empty()) prompt += " " + file.compatibilitySummary;
             }
         }
         if (file.hasLooseUiIcons) {
