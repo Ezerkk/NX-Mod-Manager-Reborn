@@ -145,6 +145,9 @@ private:
     /** @brief Randomly select an uninstalled mod and prompt to install it */
     void pickRandomMod();
 
+    /** @brief Adds or removes this game's "X<TID>" line in /SaltySD/exceptions.txt and reports the new state */
+    void toggleSaltyNxExclusion(std::function<void()> onDone = nullptr);
+
     /** @brief 移除当前模组到中转站 */
     void removeModFromList();
 

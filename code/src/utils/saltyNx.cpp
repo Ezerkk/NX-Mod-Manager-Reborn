@@ -45,18 +45,106 @@ std::vector<std::string> readExceptions() {
     return lines;
 }
 
+/** @brief Raw lines of exceptions.txt without their line terminators (SaltyNX matches from the first column) */
+std::vector<std::string> readRawLines(bool* crlf) {
+    std::vector<std::string> lines;
+    auto bytes = fs::readFile(kExceptionsPath);
+    std::string text(bytes.begin(), bytes.end());
+    if (crlf) *crlf = text.find("\r\n") != std::string::npos;
+    size_t start = 0;
+    while (start < text.size()) {
+        size_t nl = text.find('\n', start);
+        std::string line = text.substr(start, nl == std::string::npos ? std::string::npos : nl - start);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        lines.push_back(std::move(line));
+        if (nl == std::string::npos) break;
+        start = nl + 1;
+    }
+    return lines;
+}
+
+bool startsWithNoCase(const std::string& s, const std::string& prefix) {
+    if (s.size() < prefix.size()) return false;
+    for (size_t i = 0; i < prefix.size(); ++i) {
+        if (std::toupper(static_cast<unsigned char>(s[i])) != std::toupper(static_cast<unsigned char>(prefix[i]))) return false;
+    }
+    return true;
+}
+
+bool writeLines(const std::vector<std::string>& lines, bool crlf) {
+    if (!fs::ensureDir("/SaltySD")) return false;
+    std::string text;
+    for (const auto& l : lines) {
+        text += l;
+        text += crlf ? "\r\n" : "\n";
+    }
+    return fs::writeFile(kExceptionsPath, text.data(), text.size()) == 0;
+}
+
+bool romfsModInstalled(const std::string& tid) {
+    std::string romfs = "/atmosphere/contents/" + upperCopy(tid) + "/romfs";
+    DIR* dir = opendir(romfs.c_str());
+    if (!dir) return false;
+    bool any = false;
+    while (struct dirent* ent = readdir(dir)) {
+        if (ent->d_name[0] == '.' && (ent->d_name[1] == '\0' || (ent->d_name[1] == '.' && ent->d_name[2] == '\0'))) continue;
+        any = true;
+        break;
+    }
+    closedir(dir);
+    return any;
+}
+
 } // namespace
 
+bool isInstalled() {
+    return fs::fileExists(std::string(kSysmoduleDir) + "/exefs.nsp");
+}
+
 bool isActive() {
-    std::string base(kSysmoduleDir);
-    return fs::fileExists(base + "/exefs.nsp") && fs::fileExists(base + "/flags/boot2.flag");
+    return isInstalled() && fs::fileExists(std::string(kSysmoduleDir) + "/flags/boot2.flag");
+}
+
+bool isExcluded(const std::string& tid) {
+    std::string x = "X" + upperCopy(tid);
+    std::string r = "R" + upperCopy(tid);
+    bool hasRomfs = false, romfsChecked = false;
+    for (const auto& line : readRawLines(nullptr)) {
+        if (startsWithNoCase(line, x)) return true;
+        if (startsWithNoCase(line, r)) {
+            if (!romfsChecked) {
+                hasRomfs = romfsModInstalled(tid);
+                romfsChecked = true;
+            }
+            if (hasRomfs) return true;
+        }
+    }
+    return false;
 }
 
 bool injectsInto(const std::string& tid) {
-    if (!isActive()) return false;
-    std::string blocked = "X" + upperCopy(tid);
-    auto lines = readExceptions();
-    return std::none_of(lines.begin(), lines.end(), [&](const std::string& l) { return l.rfind(blocked, 0) == 0; });
+    return isActive() && !isExcluded(tid);
+}
+
+bool addExclusion(const std::string& tid) {
+    std::string x = "X" + upperCopy(tid);
+    bool crlf = false;
+    auto lines = readRawLines(&crlf);
+    if (std::any_of(lines.begin(), lines.end(), [&](const std::string& l) { return startsWithNoCase(l, x); })) return true;
+    while (!lines.empty() && lines.back().empty()) lines.pop_back(); // no blank gap before the new entry
+    lines.push_back(x);
+    return writeLines(lines, crlf) && isExcluded(tid);
+}
+
+bool removeExclusion(const std::string& tid) {
+    std::string x = "X" + upperCopy(tid);
+    bool crlf = false;
+    auto lines = readRawLines(&crlf);
+    size_t before = lines.size();
+    lines.erase(std::remove_if(lines.begin(), lines.end(), [&](const std::string& l) { return startsWithNoCase(l, x); }), lines.end());
+    if (lines.size() == before) return true;
+    while (!lines.empty() && lines.back().empty()) lines.pop_back();
+    return writeLines(lines, crlf);
 }
 
 std::string diagnosticSummary() {

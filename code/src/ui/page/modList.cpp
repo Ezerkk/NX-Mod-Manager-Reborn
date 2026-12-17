@@ -36,6 +36,7 @@
 #include <chrono>
 #include <climits>
 #include <random>
+#include "utils/saltyNx.hpp"
 #include <yoga/Yoga.h>
 #include <switch.h>
 
@@ -285,6 +286,16 @@ void ModList::startModInstallTask(int index, ModInstaller::ConflictPolicy policy
                         refreshAndFocus(index);
                     });
                 };
+                if (installing && saltyNxRisk) {
+                    auto onExclude = [this, index] {
+                        CustomDialog::close([this, index] {
+                            toggleSaltyNxExclusion([this, index] { refreshAndFocus(index); });
+                        });
+                    };
+                    CustomDialog::show(msg, {{brls::getStr("page/modList/saltyNxExcludeButton"), onExclude},
+                                             {brls::getStr("page/modList/ok"), onClose}}, onClose);
+                    return;
+                }
                 CustomDialog::show(msg, {{brls::getStr("page/modList/ok"), onClose}}, onClose);
                 return;
             }
@@ -1277,11 +1288,48 @@ void ModList::setupMenu() {
         QrCodeView::show(m_modManager.mods()[m_focusedIndex].authorLink);
     });
 
+    auto& saltyNxItem = m_menu.addAction(brls::getStr("page/modList/saltyNxToggle"), brls::getStr("page/modList/saltyNxToggleDesc"));
+    saltyNxItem.setIcon(format::themedIconPath("img/menu/otherF"));
+    saltyNxItem.setDisabled([this]{ return m_modManager.game().appId == 0 || !saltyNx::isInstalled(); });
+    saltyNxItem.setBadge([this]() -> std::string {
+        if (!saltyNx::isInstalled()) return brls::getStr("page/modList/saltyNxBadgeMissing");
+        if (saltyNx::isExcluded(format::appIdHex(m_modManager.game().appId))) return brls::getStr("page/modList/saltyNxBadgeExcluded");
+        return brls::getStr(saltyNx::isActive() ? "page/modList/saltyNxBadgeInjecting" : "page/modList/saltyNxBadgeOff");
+    });
+    saltyNxItem.onSelected([this]{ toggleSaltyNxExclusion(); });
+
     auto& assistFeaturesItem = m_menu.addSubmenu(brls::getStr("page/modList/assistFeatures"), brls::getStr("page/modList/assistFeaturesDesc"));
     assistFeaturesItem.setIcon(format::themedIconPath("img/menu/otherF"));
     assistFeaturesItem.setDisabled([this]{ return m_modManager.mods().empty(); });
     assistFeaturesItem.setBadge("\uE14A");
     assistFeaturesItem.setPage(m_assistFeaturesMenu);
+}
+
+void ModList::toggleSaltyNxExclusion(std::function<void()> onDone) {
+    uint64_t appId = m_modManager.game().appId;
+    if (appId == 0) {
+        if (onDone) onDone();
+        return;
+    }
+    std::string tid = format::appIdHex(appId);
+    bool wasExcluded = saltyNx::isExcluded(tid);
+    bool ok = wasExcluded ? saltyNx::removeExclusion(tid) : saltyNx::addExclusion(tid);
+    bool nowExcluded = saltyNx::isExcluded(tid);
+
+    std::string key;
+    if (!ok) key = "page/modList/saltyNxWriteFailed";
+    else if (!wasExcluded) key = "page/modList/saltyNxExcluded";
+    else if (nowExcluded) key = "page/modList/saltyNxStillExcluded"; // an "R<TID>" line written by the user still applies
+    else key = "page/modList/saltyNxIncluded";
+    appLog::info("SaltyNX", std::string(ok ? "" : "FAILED: ") + (wasExcluded ? "remove X" : "add X") + tid +
+                                " in /SaltySD/exceptions.txt -> " + (nowExcluded ? "excluded" : "injecting"));
+
+    auto close = [onDone] {
+        CustomDialog::close([onDone] {
+            if (onDone) onDone();
+        });
+    };
+    CustomDialog::show(brls::getStr(key, "X" + tid), {{brls::getStr("page/modList/ok"), close}}, close);
 }
 
 void ModList::openStoreModDetail() {
