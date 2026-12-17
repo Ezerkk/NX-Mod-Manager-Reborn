@@ -248,6 +248,7 @@ InstallResult installFromZip(const ModInfo& mod, const GameInfo& game, ModGameTy
 
     bool cancelled = false;
     bool failed = false;
+    std::vector<std::string> sessionIpsPaths;
 
     // 解压 + 写入
     for (int i = 0; i < totalFiles; ++i) {
@@ -322,16 +323,22 @@ InstallResult installFromZip(const ModInfo& mod, const GameInfo& game, ModGameTy
                 break;
             }
 
-            auto pchtxt = utils::writePchtxt(buf.io, pchtxtSize, mod.dirName, gameDirName);
+            auto pchtxt = utils::writePchtxt(buf.io, pchtxtSize, mod.dirName, gameDirName, sessionIpsPaths);
+            for (const auto& p : pchtxt.newIpsPaths) writtenFiles.push_back(p);
+            if (!pchtxt.ipsDir.empty() &&
+                std::find(targetDirs.begin(), targetDirs.end(), pchtxt.ipsDir) == targetDirs.end()) {
+                targetDirs.push_back(pchtxt.ipsDir);
+            }
             if (!pchtxt.success) {
-                if (!pchtxt.ipsPath.empty()) writtenFiles.push_back(pchtxt.ipsPath);
                 result.errorFile = pchtxt.ipsDir.empty() ? modFiles[i].entry->path : pchtxt.ipsDir;
                 result.errorMsg = pchtxt.errorMsg;
                 failed = true;
                 break;
             }
-            targetDirs.push_back(pchtxt.ipsDir);
-            writtenFiles.push_back(pchtxt.ipsPath);
+            if (pchtxt.skippedLines > 0) {
+                appLog::warn("Installer", "pchtxt " + std::string(fileName) + ": ignored " +
+                    std::to_string(pchtxt.skippedLines) + " malformed line(s)");
+            }
             ++copiedFiles;
             continue;
         }
@@ -499,6 +506,8 @@ UninstallResult uninstallZip(const ModInfo& mod, const GameInfo& game, ModGameTy
     for (int i = 0; i < totalFiles; ++i) {
         const auto& entry = files[i];
         const char* fileName = utils::lastSegment(entry.path);
+        // Mirror the install-side filter: dot paths (macOS "._" forks, hidden files) were never installed
+        if (utils::hasDotPathSegment(entry.path)) continue;
 
         if (endsWithIgnoreCasePchtxt(entry.path)) {
             if (progressCb) progressCb({false, i + 1, totalFiles, fileName, 0, 0});

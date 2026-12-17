@@ -147,9 +147,11 @@ void rollback(const std::vector<std::string>& createdFiles, const std::vector<st
 /** @brief pchtxt 转换和写入结果 */
 struct PchtxtWriteResult {
     bool success = false;      // 是否转换并写入成功
-    std::string ipsPath;       // 生成的 IPS 文件路径
+    std::string ipsPath;       // 生成的 IPS 文件路径 (first module)
     std::string ipsDir;        // 生成的 IPS 目录路径
     std::string errorMsg;      // 失败原因
+    std::vector<std::string> newIpsPaths; // IPS files created by this call (for rollback)
+    int skippedLines = 0;      // malformed pchtxt lines that were ignored
 };
 
 /**
@@ -158,9 +160,11 @@ struct PchtxtWriteResult {
  * @param len 数据长度
  * @param modDirName 模组目录名
  * @param gameDirName 游戏目录名（用于构建唯一 ips 目录）
+ * @param sessionIpsPaths IPS files already written by the current install; a pchtxt targeting
+ *        one of them (same build id) is merged into it instead of overwriting it
  * @return pchtxt 转换和写入结果
  */
-PchtxtWriteResult writePchtxt(const void* data, size_t len, const std::string& modDirName, const std::string& gameDirName);
+PchtxtWriteResult writePchtxt(const void* data, size_t len, const std::string& modDirName, const std::string& gameDirName, std::vector<std::string>& sessionIpsPaths);
 
 /**
  * @brief 删除 pchtxt 对应的 IPS 补丁目录

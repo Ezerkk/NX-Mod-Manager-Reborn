@@ -354,6 +354,62 @@ inline std::string sanitizeFat32Name(const std::string& name, size_t maxLen = 64
 }
 
 /**
+ * @brief Minimal FAT32/exFAT-safe cleanup of ONE archive path segment.
+ *
+ * Unlike sanitizeFat32Name (meant for user-facing folder names), this keeps the original
+ * name byte-for-byte whenever the SD card can store it: games look files up by their exact
+ * name, so transliterating accents, collapsing double spaces or truncating to 120 chars
+ * silently breaks a mod. Only characters FAT cannot store are replaced with '_' and invalid
+ * UTF-8 bytes (legacy CP437/Shift-JIS archive names) become '_'.
+ */
+inline std::string sanitizeArchiveSegment(const std::string& seg, bool preserveExt) {
+    std::string out;
+    out.reserve(seg.size());
+    const char* s = seg.c_str();
+    const size_t len = seg.size();
+    for (size_t i = 0; i < len;) {
+        auto b = static_cast<unsigned char>(s[i]);
+        if (b < 0x80) {
+            char c = static_cast<char>(b);
+            if (b < 0x20 || b == 0x7F) { ++i; continue; }
+            if (c == '<' || c == '>' || c == ':' || c == '"' || c == '|' || c == '?' || c == '*') c = '_';
+            out.push_back(c);
+            ++i;
+            continue;
+        }
+        char32_t cp = 0;
+        size_t n = decodeUtf8(s, len, i, cp);
+        if (n == 0) {
+            out.push_back('_');
+            ++i;
+            continue;
+        }
+        out.append(s + i, n);
+        i += n;
+    }
+
+    // Trailing spaces/dots are illegal on FAT32
+    while (!out.empty() && (out.back() == ' ' || out.back() == '.')) out.pop_back();
+    if (out.empty()) return out;
+    if (isReservedFat32Name(out)) out.insert(out.begin(), '_');
+
+    // FAT LFN limit is 255 UTF-16 units; keep a byte budget that is always below it
+    constexpr size_t kMaxBytes = 240;
+    if (out.size() > kMaxBytes) {
+        std::string ext;
+        if (preserveExt) {
+            size_t dot = out.rfind('.');
+            if (dot != std::string::npos && dot > 0 && out.size() - dot <= 16) ext = out.substr(dot);
+        }
+        size_t keep = kMaxBytes - ext.size();
+        // Never cut a UTF-8 sequence in half
+        while (keep > 0 && (static_cast<unsigned char>(out[keep]) & 0xC0) == 0x80) --keep;
+        out = out.substr(0, keep) + ext;
+    }
+    return out;
+}
+
+/**
  * @brief Normalize and sanitize an archive relative entry path against Zip-Slip & FAT32 issues.
  * @param rawPath Raw entry path from an archive (.zip/.rar/.7z)
  * @param outPath Clean relative path with '/' separators
@@ -383,6 +439,7 @@ inline bool sanitizeArchiveRelPath(const std::string& rawPath, std::string& outP
         if (seg == "..") return false; // Zip-Slip rejection
         if (seg == "__MACOSX" || seg == ".DS_Store") return false;
         if (seg.size() >= 2 && seg[0] == '.' && seg[1] == '_') return false;
+        if (seg == "Thumbs.db" || seg == "thumbs.db" || seg == "desktop.ini" || seg == "Desktop.ini") return false;
 
         segments.push_back(std::move(seg));
     }
@@ -391,7 +448,7 @@ inline bool sanitizeArchiveRelPath(const std::string& rawPath, std::string& outP
 
     for (size_t i = 0; i < segments.size(); ++i) {
         bool isLast = (i + 1 == segments.size());
-        std::string cleanSeg = sanitizeFat32Name(segments[i], 120, true, isLast);
+        std::string cleanSeg = sanitizeArchiveSegment(segments[i], isLast);
         if (cleanSeg.empty() || cleanSeg == "." || cleanSeg == "..") return false;
         if (!outPath.empty()) outPath.push_back('/');
         outPath += cleanSeg;

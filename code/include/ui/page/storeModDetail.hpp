@@ -115,11 +115,13 @@ private:
     void applyScreenshot(int index, imageDecoder::DecodedImage image);
     void populateFilesPanel();
     void autoSelectBestFile();
+    size_t computeBestFileIndex();
+    void showFilePicker();
     void inspectFileStructuresAsync();
     void updateDetail();
     void applyLocalState();
     void showChangelogDialog();
-    void onDownloadAction();
+    void onDownloadAction(bool fileAlreadyChosen = false);
     void onFileCardClicked(size_t fileIndex);
     bool showDownloadedPrompt(const api::mod::ModDetail& detail);
     void showDownloadConfirmDialog();

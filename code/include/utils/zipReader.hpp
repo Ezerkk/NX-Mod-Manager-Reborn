@@ -39,6 +39,9 @@ public:
     /** @brief ZIP 文件是否成功打开 */
     bool isOpen() const;
 
+    /** @brief True if at least one file entry is password-protected (miniz cannot decrypt it) */
+    bool hasEncryptedEntries() const { return m_hasEncrypted; }
+
     /** @brief 获取所有路径安全的文件条目（构造时已缓存，不含目录） */
     const std::vector<ZipEntry>& files() const;
 
@@ -74,6 +77,7 @@ public:
 
 private:
     mz_zip_archive m_archive{};                       // miniz ZIP 句柄
+    bool m_hasEncrypted = false;                      // any encrypted file entry
     bool m_open = false;                              // ZIP 文件是否成功打开
     std::vector<ZipEntry> m_files;                    // 路径安全的文件条目
     std::vector<std::string> m_dirs;                  // 路径安全的目录列表

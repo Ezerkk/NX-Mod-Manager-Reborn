@@ -14,6 +14,7 @@
 #include "ui/navigation/navigationGroups.hpp"
 #include "ui/page/modList.hpp"
 #include "ui/page/storeModList.hpp"
+#include "ui/view/contextMenu.hpp"
 #include "ui/view/dialog/customDialog.hpp"
 #include "ui/view/dialog/progressDialog.hpp"
 #include "ui/view/dialog/scrollDialog.hpp"
@@ -29,6 +30,9 @@
 #include <borealis/core/cache_helper.hpp>
 #include <borealis/core/i18n.hpp>
 #include <chrono>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
 #include <cstdio>
 #include <yoga/Yoga.h>
 
@@ -482,6 +486,22 @@ void StoreModDetail::autoSelectBestFile() {
     const auto& files = m_manager.getDetail().files;
     if (files.size() <= 1) return;
 
+    size_t bestIdx = computeBestFileIndex();
+    size_t prev = m_manager.selectedFileIndex();
+    if (bestIdx != prev) {
+        m_manager.setSelectedFileIndex(bestIdx);
+        updateDetail();
+        if (m_fileGrid && m_fileGrid->getVisibility() == brls::Visibility::VISIBLE) {
+            m_fileGrid->reloadItem(prev);
+            m_fileGrid->reloadItem(bestIdx);
+        }
+    }
+}
+
+size_t StoreModDetail::computeBestFileIndex() {
+    const auto& files = m_manager.getDetail().files;
+    if (files.size() <= 1) return 0;
+
     auto toLow = [](const std::string& s) {
         std::string out = s;
         for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -489,8 +509,6 @@ void StoreModDetail::autoSelectBestFile() {
     };
 
     std::string localVer = format::cleanVersion(m_gameVersion);
-    bool localIs16 = (localVer.find("1.6") != std::string::npos);
-    bool localIs18Or19 = (localVer.find("1.8") != std::string::npos || localVer.find("1.9") != std::string::npos);
 
     auto scoreFile = [&](const api::mod::StoreFileInfo& f) -> int {
         int score = 0;
@@ -526,15 +544,10 @@ void StoreModDetail::autoSelectBestFile() {
         if (combo.find("standalone") != std::string::npos) score += 80;
         if (combo.find("switch") != std::string::npos) score += 40;
 
-        bool mentions16 = (combo.find("1.6") != std::string::npos || combo.find("for_16") != std::string::npos || combo.find("for 16") != std::string::npos);
-        bool mentions19 = (combo.find("1.9") != std::string::npos || combo.find("1.8") != std::string::npos || combo.find("for_19") != std::string::npos || combo.find("update190") != std::string::npos);
-        if (localIs16) {
-            if (mentions16 && !mentions19) score += 120;
-            else if (mentions19 && !mentions16) score -= 220;
-        } else if (localIs18Or19) {
-            if (mentions19 && !mentions16) score += 120;
-            else if (mentions16 && !mentions19) score -= 220;
-        }
+        // Prefer files built for the installed game version (works for any game, not only BotW 1.6/1.9)
+        int affinity = archiveExtractor::versionAffinity(f.fileName + " " + f.description, localVer);
+        if (affinity > 0) score += 150;
+        else if (affinity < 0) score -= 220;
 
         return score;
     };
@@ -548,16 +561,67 @@ void StoreModDetail::autoSelectBestFile() {
             bestIdx = i;
         }
     }
+    return bestIdx;
+}
 
-    size_t prev = m_manager.selectedFileIndex();
-    if (bestIdx != prev) {
-        m_manager.setSelectedFileIndex(bestIdx);
-        updateDetail();
-        if (m_fileGrid && m_fileGrid->getVisibility() == brls::Visibility::VISIBLE) {
-            m_fileGrid->reloadItem(prev);
-            m_fileGrid->reloadItem(bestIdx);
+void StoreModDetail::showFilePicker() {
+    auto& files = m_manager.getDetail().files;
+    if (files.empty()) return;
+
+    std::string localVer = format::cleanVersion(m_gameVersion);
+    size_t best = computeBestFileIndex();
+
+    ContextMenuPage picker(brls::getStr("page/storeModDetail/chooseFileTitle"));
+    picker.setIcon(format::themedIconPath("img/mod/download"));
+
+    for (size_t i = 0; i < files.size(); ++i) {
+        const auto& f = files[i];
+        std::string title = f.fileName.empty() ? ("#" + std::to_string(i + 1)) : f.fileName;
+
+        std::vector<std::string> parts;
+        if (i == best) parts.push_back("★ " + brls::getStr("page/storeModDetail/chooseFileRecommended"));
+        if (f.fileSize > 0) parts.push_back(format::fileSize(f.fileSize));
+        if (!f.dateAdded.empty()) parts.push_back(format::timeAgo(f.dateAdded));
+        int affinity = archiveExtractor::versionAffinity(f.fileName + " " + f.description, localVer);
+        if (affinity > 0) parts.push_back(brls::getStr("page/storeModDetail/fileVersionMatch"));
+        else if (affinity < 0) parts.push_back(brls::getStr("page/storeModDetail/fileVersionOther"));
+        if (f.structureChecked) {
+            if (f.compatibility == api::mod::StoreFileCompat::Compatible) parts.push_back(brls::getStr("page/storeModDetail/compatSwitchReady"));
+            else if (f.compatibility == api::mod::StoreFileCompat::AutoAdapt) parts.push_back(brls::getStr("page/storeModDetail/compatSwitchAuto"));
+            else if (f.compatibility == api::mod::StoreFileCompat::Incompatible) parts.push_back("[!] " + brls::getStr(f.hasPcModManagerPkg
+                ? "page/storeModDetail/compatIncompatiblePcManager"
+                : (f.hasPcFiles ? "page/storeModDetail/compatIncompatiblePc" : "page/storeModDetail/compatIncompatible")));
         }
+        std::string hint;
+        for (const auto& p : parts) {
+            if (!hint.empty()) hint += "  ·  ";
+            hint += p;
+        }
+        if (!f.description.empty()) {
+            std::string desc = f.description.size() > 90 ? f.description.substr(0, 87) + "..." : f.description;
+            for (char& c : desc) {
+                if (c == '\n' || c == '\r') c = ' ';
+            }
+            hint += hint.empty() ? desc : "\n" + desc;
+        }
+
+        auto& item = picker.addAction(title, hint);
+        if (i == m_manager.selectedFileIndex()) item.setBadge("");
+        item.onSelected([this, i] {
+            auto& liveFiles = m_manager.getDetail().files;
+            if (i >= liveFiles.size()) return;
+            m_userSelectedFile = true;
+            size_t prev = m_manager.selectedFileIndex();
+            m_manager.setSelectedFileIndex(i);
+            if (prev != i) {
+                m_fileGrid->reloadItem(prev);
+                m_fileGrid->reloadItem(i);
+                updateDetail();
+            }
+            showDownloadConfirmDialog();
+        });
     }
+    picker.show();
 }
 
 void StoreModDetail::inspectFileStructuresAsync() {
@@ -682,10 +746,11 @@ void StoreModDetail::onFileCardClicked(size_t fileIndex) {
         m_fileGrid->reloadItem(fileIndex);
         updateDetail();
     }
-    onDownloadAction();
+    // The user already picked this exact file card: go straight to the confirmation
+    onDownloadAction(true);
 }
 
-void StoreModDetail::onDownloadAction() {
+void StoreModDetail::onDownloadAction(bool fileAlreadyChosen) {
     if (m_downloading.load(std::memory_order_acquire)) return;
     auto& detail = m_manager.getDetail();
     if (detail.files.empty()) {
@@ -694,6 +759,12 @@ void StoreModDetail::onDownloadAction() {
     }
 
     if (showDownloadedPrompt(detail)) return;
+    // Several downloads (e.g. "for 1.6" / "for 1.9", Vanilla / ROTP): let the user choose instead of
+    // silently using the auto-selected file. The recommended one is marked in the list.
+    if (!fileAlreadyChosen && detail.files.size() > 1) {
+        showFilePicker();
+        return;
+    }
     showDownloadConfirmDialog();
 }
 
@@ -750,6 +821,62 @@ void StoreModDetail::showDownloadConfirmDialog() {
     });
 }
 
+namespace {
+
+/**
+ * @brief Called on the download worker: shows the variant picker on the UI thread and blocks until the
+ *        user picks an option (returns its index) or backs out / cancels (returns -1).
+ */
+int waitForVariantPick(const archiveExtractor::VariantChoice& variants, std::stop_token token) {
+    struct PickState {
+        std::mutex m;
+        std::condition_variable cv;
+        int choice = -2; // -2 = pending, -1 = cancelled
+        void set(int v) {
+            {
+                std::lock_guard lock(m);
+                if (choice != -2) return;
+                choice = v;
+            }
+            cv.notify_all();
+        }
+    };
+    auto state = std::make_shared<PickState>();
+
+    brls::sync([variants, state, token] {
+        if (token.stop_requested()) {
+            state->set(-1);
+            return;
+        }
+        ContextMenuPage picker(brls::getStr("page/storeModDetail/chooseVariantTitle"));
+        picker.setIcon(format::themedIconPath("img/mod/download"));
+        for (size_t i = 0; i < variants.options.size(); ++i) {
+            const auto& o = variants.options[i];
+            std::string hint = brls::getStr("page/storeModDetail/variantFiles", std::to_string(o.fileCount));
+            if (o.recommended) {
+                hint = "★ " + brls::getStr("page/storeModDetail/chooseFileRecommended") + "  ·  " + hint;
+            }
+            auto& item = picker.addAction(o.label, hint);
+            item.onSelected([state, i] { state->set(static_cast<int>(i)); });
+        }
+        // The menu calls onDismiss BEFORE the chosen item's listener, so defer the "cancel" by one frame;
+        // a real selection made in the same close cycle wins.
+        picker.setOnDismiss([state] {
+            brls::sync([state] { state->set(-1); });
+        });
+        picker.show();
+    });
+
+    std::unique_lock lock(state->m);
+    while (state->choice == -2) {
+        if (token.stop_requested()) return -1;
+        state->cv.wait_for(lock, std::chrono::milliseconds(250));
+    }
+    return state->choice;
+}
+
+} // namespace
+
 void StoreModDetail::startDownload(bool updateMode) {
     bool expected = false;
     if (!m_downloading.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) return;
@@ -788,9 +915,10 @@ void StoreModDetail::startDownload(bool updateMode) {
     std::string gameNameEn = detail.gameNameEn.empty() ? m_gameName : detail.gameNameEn;
     std::string gameName = detail.gameName.empty() ? m_gameName : detail.gameName;
     std::string modName = detail.modName;
+    std::string gameVersion = format::cleanVersion(m_gameVersion);
     auto provider = StoreProviderRegistry::instance().providerByKey(m_manager.providerKey());
 
-    ThreadPool::instance().submit([this, updateMode, modId, targetFile = std::move(targetFile), expectedFileSize, gameTid, gameNameEn, gameName, modName, provider](std::stop_token token) {
+    ThreadPool::instance().submit([this, updateMode, modId, targetFile = std::move(targetFile), expectedFileSize, gameTid, gameNameEn, gameName, modName, gameVersion, provider](std::stop_token token) {
         struct DownloadFlagGuard {
             std::atomic<bool>* flag;
             std::stop_token tk;
@@ -1045,7 +1173,27 @@ void StoreModDetail::startDownload(bool updateMode) {
                 return;
             }
 
-            archiveExtractor::normalizeExtractedModDir(extractDir, gameTid, modDirName);
+            // Archives bundling mutually exclusive versions ("For 1.6.0/", "For 1.9.0/", "Normal/" vs
+            // "Name Change/"): ask the user which one to keep instead of guessing silently.
+            archiveExtractor::expandNestedArchives(extractDir, token);
+            archiveExtractor::VariantChoice variants;
+            if (archiveExtractor::findVariantChoice(extractDir, gameTid, gameVersion, variants)) {
+                int picked = waitForVariantPick(variants, token);
+                if (token.stop_requested() || picked < 0) {
+                    fs::removeDirAll(extractDir);
+                    if (!token.stop_requested()) {
+                        brls::sync([token] {
+                            if (token.stop_requested()) return;
+                            ProgressDialog::close();
+                        });
+                    }
+                    return;
+                }
+                archiveExtractor::applyVariantChoice(extractDir, gameTid, variants, static_cast<size_t>(picked));
+                appLog::info("StoreModDetail", "Variant chosen for " + modName + ": " + variants.options[static_cast<size_t>(picked)].label);
+            }
+
+            archiveExtractor::normalizeExtractedModDir(extractDir, gameTid, modDirName, gameVersion);
             appLog::info("StoreModDetail", "Extracted & normalized " + modName + " (" + gameTid + ")");
             stagedPath = extractDir;
             isZip = false;

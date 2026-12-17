@@ -63,6 +63,8 @@
         "zipExtractFailed": "ZIP extraction failed",
         "zipReadFailed": "ZIP read failed",
         "invalidModStructure": "Invalid mod structure",
+        "archiveEncrypted": "Password-protected archive: it cannot be extracted on the console",
+        "variantBase": "Main folder (author default)",
         "specialRulesInitFailed": "Unable to initialize this game's special installation rules!",
         "mhrisePatchNoLimit": "The file number limit has been reached. Installation cannot continue!",
         "specialUninstallRulesInitFailed": "Unable to initialize this game's special uninstall rules!",

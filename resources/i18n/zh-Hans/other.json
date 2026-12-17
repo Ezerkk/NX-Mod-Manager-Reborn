@@ -63,6 +63,8 @@
         "zipExtractFailed": "ZIP 解压失败",
         "zipReadFailed": "ZIP 读取失败",
         "invalidModStructure": "MOD 结构不合法",
+        "archiveEncrypted": "压缩包受密码保护，无法在主机上解压",
+        "variantBase": "主文件夹（作者默认）",
         "specialRulesInitFailed": "无法初始化该游戏的特殊安装规则！",
         "mhrisePatchNoLimit": "文件编号已达到上限，无法继续安装！",
         "specialUninstallRulesInitFailed": "无法初始化该游戏的特殊卸载规则！",

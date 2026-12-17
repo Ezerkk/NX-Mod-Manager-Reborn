@@ -63,6 +63,8 @@
         "zipExtractFailed": "ZIPファイルの解凍に失敗しました",
         "zipReadFailed": "ZIPファイルの読み込みに失敗しました",
         "invalidModStructure": "無効なMOD構造",
+        "archiveEncrypted": "パスワード保護されたアーカイブはコンソールで解凍できません",
+        "variantBase": "メインフォルダー（作者の既定）",
         "specialRulesInitFailed": "このゲームの特別なインストールルールを初期化できませんでした!",
         "mhrisePatchNoLimit": "ファイル数の制限に達しました。インストールを続行できません!",
         "specialUninstallRulesInitFailed": "このゲームの特別なアンインストールルールを初期化できませんでした!",

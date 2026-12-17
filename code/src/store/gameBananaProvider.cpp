@@ -320,7 +320,9 @@ std::string mapCategoryToModType(const std::string& catName) {
 std::string mapSortParam(const std::string& sort) {
     if (sort == "download") return "Generic_MostDownloaded";
     if (sort == "like") return "Generic_MostLiked";
-    return "Generic_Newest";
+    // "latest" = most recently created OR updated first (sorted by _tsDateModified).
+    // Generic_Newest only sorts by upload date, so freshly updated older mods sank to the bottom.
+    return "Generic_LatestModified";
 }
 
 http::Response gbGet(const std::string& url, std::stop_token token) {
@@ -1502,6 +1504,20 @@ api::mod::ModListResult GameBananaProvider::fetchModList(const StoreModQuery& qu
         return result;
     }
 
+    // Subfeed (text search / Switch subfeed) ignores _sSort; order each page by last update ourselves
+    // so "Recently Updated" stays meaningful while searching. ISO-8601 UTC strings sort lexicographically.
+    bool usedSubfeed = useSwitchSubfeed || !query.keyword.empty();
+    auto sortPageIfNeeded = [&](std::vector<api::mod::ModList>& list) {
+        if (!usedSubfeed) return;
+        if (query.sort == "download") {
+            std::stable_sort(list.begin(), list.end(), [](const auto& a, const auto& b) { return a.downloadCount > b.downloadCount; });
+        } else if (query.sort == "like") {
+            std::stable_sort(list.begin(), list.end(), [](const auto& a, const auto& b) { return a.likeCount > b.likeCount; });
+        } else {
+            std::stable_sort(list.begin(), list.end(), [](const auto& a, const auto& b) { return a.uploadTime > b.uploadTime; });
+        }
+    };
+
     bool switchExclusiveGame = isKnownSwitchExclusiveGameId(gbId);
     if (query.switchOnly && !switchExclusiveGame) {
         BatchFilterStats stats;
@@ -1549,6 +1565,8 @@ api::mod::ModListResult GameBananaProvider::fetchModList(const StoreModQuery& qu
         }
     }
 
+    usedSubfeed = usedSubfeed || useSwitchSubfeed;
+    sortPageIfNeeded(raw.list);
     result.list = std::move(raw.list);
     result.success = true;
     {

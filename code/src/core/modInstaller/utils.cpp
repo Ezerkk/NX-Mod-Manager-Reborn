@@ -147,7 +147,7 @@ void rollback(const std::vector<std::string>& createdFiles, const std::vector<st
     }
 }
 
-PchtxtWriteResult writePchtxt(const void* data, size_t len, const std::string& modDirName, const std::string& gameDirName) {
+PchtxtWriteResult writePchtxt(const void* data, size_t len, const std::string& modDirName, const std::string& gameDirName, std::vector<std::string>& sessionIpsPaths) {
     PchtxtWriteResult r;
 
     auto ips = PchtxtConverter::convert(data, len);
@@ -155,6 +155,7 @@ PchtxtWriteResult writePchtxt(const void* data, size_t len, const std::string& m
         r.errorMsg = brls::getStr("other/installer/pchtxtConvertFailed", ips.errorMsg);
         return r;
     }
+    r.skippedLines = ips.skippedLines;
 
     r.ipsDir = atmospherePath + "/exefs_patches/" + modDirName + "_" + gameDirName;
     if (!fs::ensureDir(r.ipsDir)) {
@@ -162,11 +163,30 @@ PchtxtWriteResult writePchtxt(const void* data, size_t len, const std::string& m
         return r;
     }
 
-    r.ipsPath = r.ipsDir + "/" + ips.nsobid + ".ips";
-    uint32_t rc = fs::writeFile(r.ipsPath, ips.ipsData.data(), ips.ipsData.size());
-    if (rc != 0) {
-        r.errorMsg = brls::getStr("other/installer/writeIpsFailed", format::resultHex(rc));
-        return r;
+    for (const auto& module : ips.modules) {
+        std::string ipsPath = r.ipsDir + "/" + module.nsobid + ".ips";
+        if (r.ipsPath.empty()) r.ipsPath = ipsPath;
+
+        // Several .pchtxt files of the same mod may patch the same executable build
+        // (e.g. "60fps.pchtxt" + "resolution.pchtxt"): merge them instead of keeping only the last one.
+        const std::vector<uint8_t>* payload = &module.ipsData;
+        std::vector<uint8_t> merged;
+        bool alreadyWritten = std::find(sessionIpsPaths.begin(), sessionIpsPaths.end(), ipsPath) != sessionIpsPaths.end();
+        if (alreadyWritten) {
+            auto existing = fs::readFile(ipsPath);
+            if (PchtxtConverter::mergeIps32(existing, module.ipsData, merged)) payload = &merged;
+        }
+
+        uint32_t rc = fs::writeFile(ipsPath, payload->data(), payload->size());
+        if (rc != 0) {
+            if (!alreadyWritten) r.newIpsPaths.push_back(ipsPath);
+            r.errorMsg = brls::getStr("other/installer/writeIpsFailed", format::resultHex(rc));
+            return r;
+        }
+        if (!alreadyWritten) {
+            sessionIpsPaths.push_back(ipsPath);
+            r.newIpsPaths.push_back(ipsPath);
+        }
     }
 
     r.success = true;

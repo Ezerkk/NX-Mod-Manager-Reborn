@@ -31,13 +31,20 @@ ZipReader::ZipReader(const std::string& zipPath) {
 
         if (!textClean::isSafeRelativePath(stat.m_filename)) continue;
 
+        // Some Windows archivers store "\" as the path separator; normalize so path strategies match
+        std::string normalized = stat.m_filename;
+        for (char& c : normalized) {
+            if (c == '\\') c = '/';
+        }
+
         if (mz_zip_reader_is_file_a_directory(&m_archive, i)) {
-            std::string dir = stat.m_filename;
-            if (!dir.empty() && dir.back() == '/') dir.pop_back();
-            dirSet.insert(std::move(dir));
+            std::string dir = std::move(normalized);
+            while (!dir.empty() && dir.back() == '/') dir.pop_back();
+            if (!dir.empty()) dirSet.insert(std::move(dir));
         } else {
+            if (stat.m_is_encrypted) m_hasEncrypted = true;
             ZipEntry entry;
-            entry.path = stat.m_filename;
+            entry.path = std::move(normalized);
             entry.crc32 = stat.m_crc32;
             entry.uncompressedSize = static_cast<int64_t>(stat.m_uncomp_size);
             entry.index = i;

@@ -4,6 +4,7 @@
 
 #include "utils/pchtxtConverter.hpp"
 #include <borealis/core/i18n.hpp>
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <sstream>
@@ -87,13 +88,35 @@ std::string parseNsobid(const char* line) {
     return std::string(idStart, idLen);
 }
 
-bool handleDirective(const char* cmd, bool& enabled, int32_t& offsetShift) {
+bool startsWithIgnoreCase(const char* s, const char* prefix) {
+    while (*prefix) {
+        char a = *s;
+        char b = *prefix;
+        if (a >= 'A' && a <= 'Z') a = static_cast<char>(a + 32);
+        if (a != b) return false;
+        ++s;
+        ++prefix;
+    }
+    return true;
+}
+
+bool handleDirective(const char* cmd, bool& enabled, int32_t& offsetShift, bool& sawToggle) {
+    // Endianness markers are metadata only; they must never toggle the enabled state
+    if (startsWithIgnoreCase(cmd, "little") || startsWithIgnoreCase(cmd, "big")) {
+        return false;
+    }
     if (cmd[0] == 'e' || cmd[0] == 'E') {
         enabled = true;
+        sawToggle = true;
         return false;
     }
     if (cmd[0] == 's' || cmd[0] == 'S') {
         return true;
+    }
+    if (cmd[0] == 'd' || cmd[0] == 'D') {
+        enabled = false;
+        sawToggle = true;
+        return false;
     }
     if (cmd[0] == 'f' || cmd[0] == 'F') {
         if (strlen(cmd) < 4) return false;
@@ -165,10 +188,13 @@ std::string parsePatchLine(const char* line, int32_t offsetShift, Patch& patch) 
 // IPS32 生成
 // ============================================================================
 
-std::vector<uint8_t> generateIPS32(const std::vector<Patch>& patches) {
+constexpr size_t IPS32_MAX_RECORD = 0xFFFF;
+constexpr uint32_t IPS32_EOF_MARKER = 0x45454F46; // "EEOF" — an offset equal to this would be read as the footer
+
+std::vector<uint8_t> generateIPS32(const std::vector<Patch>& patches, int& recordCount) {
     size_t totalSize = 5 + 4;
     for (auto& p : patches)
-        totalSize += 4 + 2 + p.data.size();
+        totalSize += (4 + 2) * (p.data.size() / IPS32_MAX_RECORD + 1) + p.data.size();
 
     std::vector<uint8_t> buf;
     buf.reserve(totalSize);
@@ -176,17 +202,45 @@ std::vector<uint8_t> generateIPS32(const std::vector<Patch>& patches) {
     const char* header = "IPS32";
     buf.insert(buf.end(), header, header + 5);
 
+    recordCount = 0;
     for (auto& p : patches) {
-        if (p.data.empty() || p.data.size() > 0xFFFF) continue;
-        writeBE32(buf, p.offset);
-        writeBE16(buf, static_cast<uint16_t>(p.data.size()));
-        buf.insert(buf.end(), p.data.begin(), p.data.end());
+        // Split oversized patches into several records instead of silently dropping them
+        size_t done = 0;
+        while (done < p.data.size()) {
+            size_t chunk = std::min(IPS32_MAX_RECORD, p.data.size() - done);
+            uint32_t offset = p.offset + static_cast<uint32_t>(done);
+            if (offset == IPS32_EOF_MARKER) {
+                // Shift the record one byte back so its offset cannot collide with the footer marker
+                if (offset == 0 || done == 0) break;
+                offset -= 1;
+                --done;
+                chunk = std::min(IPS32_MAX_RECORD, p.data.size() - done);
+            }
+            writeBE32(buf, offset);
+            writeBE16(buf, static_cast<uint16_t>(chunk));
+            buf.insert(buf.end(), p.data.begin() + static_cast<ptrdiff_t>(done), p.data.begin() + static_cast<ptrdiff_t>(done + chunk));
+            done += chunk;
+            ++recordCount;
+        }
     }
 
     const char* footer = "EEOF";
     buf.insert(buf.end(), footer, footer + 4);
 
     return buf;
+}
+
+bool isIps32Blob(const std::vector<uint8_t>& blob) {
+    return blob.size() >= 9 &&
+           std::memcmp(blob.data(), "IPS32", 5) == 0 &&
+           std::memcmp(blob.data() + blob.size() - 4, "EEOF", 4) == 0;
+}
+
+std::string toUpperHex(std::string s) {
+    for (char& c : s) {
+        if (c >= 'a' && c <= 'f') c = static_cast<char>(c - 32);
+    }
+    return s;
 }
 
 } // namespace
@@ -229,59 +283,119 @@ PchtxtConverter::Result PchtxtConverter::convert(const void* data, size_t size) 
         return true;
     };
 
-    // Scan past leading blank lines, comments (# / //), and @b/@l metadata until @nsobid-
-    while (readLine()) {
-        ++lineNum;
-        if (line.empty() || line[0] == '#' || line[0] == '/') continue;
-        if (line[0] == '@' && (line[1] == 'b' || line[1] == 'B' ||
-            line[1] == 'l' || line[1] == 'L')) {
-            continue;
-        }
-        result.nsobid = parseNsobid(line.c_str());
-        if (!result.nsobid.empty()) break;
-        // Stop on first non-comment, non-@nsobid directive/line
-        break;
-    }
-
-    if (result.nsobid.empty()) {
-        result.errorMsg = brls::getStr("other/pchtxt/missingNsobid");
-        return result;
-    }
+    // A pchtxt file may contain one or more "@nsobid-<BUILD_ID>" sections. Each section is
+    // converted to its own IPS32 module. Lines before the first @nsobid (title, comments,
+    // @little-endian/@big-endian metadata) are ignored.
+    struct Section {
+        std::string nsobid;
+        bool sawToggle = false;          // saw @enabled / @disabled in this section
+        std::vector<Patch> enabledPatches;
+        std::vector<Patch> implicitPatches; // patch lines seen while no toggle directive existed yet
+    };
+    std::vector<Section> sections;
+    std::string firstError;
 
     bool enabled = false;
     int32_t offsetShift = 0;
-    std::vector<Patch> patches;
+    bool stopped = false;
 
-    while (readLine()) {
+    while (!stopped && readLine()) {
         ++lineNum;
 
         if (line.empty() || line[0] == '#' || line[0] == '/')
             continue;
 
         if (line[0] == '@') {
-            if (handleDirective(line.c_str() + 1, enabled, offsetShift)) break;
+            std::string id = parseNsobid(line.c_str());
+            if (!id.empty()) {
+                sections.push_back({});
+                sections.back().nsobid = toUpperHex(std::move(id));
+                enabled = false;
+                // offset_shift is global IPSwitch state: it persists across sections and may be set before @nsobid
+                continue;
+            }
+            if (sections.empty()) {
+                // Before the first @nsobid only flags matter (e.g. "@flag offset_shift 0x100"); never toggles
+                if (line.size() > 1 && (line[1] == 'f' || line[1] == 'F')) {
+                    bool ignoredEnabled = false;
+                    bool ignoredToggle = false;
+                    handleDirective(line.c_str() + 1, ignoredEnabled, offsetShift, ignoredToggle);
+                }
+                continue;
+            }
+            bool sawToggle = sections.back().sawToggle;
+            if (handleDirective(line.c_str() + 1, enabled, offsetShift, sawToggle)) stopped = true;
+            sections.back().sawToggle = sawToggle;
             continue;
         }
 
-        if (!enabled || line.size() < PATCH_LINE_MIN_LEN)
+        if (sections.empty() || line.size() < PATCH_LINE_MIN_LEN)
             continue;
+
+        Section& sec = sections.back();
+        if (sec.sawToggle && !enabled) continue;
 
         Patch patch;
         std::string err = parsePatchLine(line.c_str(), offsetShift, patch);
         if (!err.empty()) {
-            result.errorMsg = brls::getStr("other/pchtxt/lineError", std::to_string(lineNum), err);
-            return result;
+            // Tolerate a single malformed line (typo, stray text) instead of rejecting the whole mod
+            ++result.skippedLines;
+            if (firstError.empty()) firstError = brls::getStr("other/pchtxt/lineError", std::to_string(lineNum), err);
+            continue;
         }
 
-        patches.push_back(std::move(patch));
+        if (sec.sawToggle) sec.enabledPatches.push_back(std::move(patch));
+        else sec.implicitPatches.push_back(std::move(patch));
     }
 
-    if (patches.empty()) {
-        result.errorMsg = brls::getStr("other/pchtxt/noPatchFound");
+    if (sections.empty()) {
+        result.errorMsg = brls::getStr("other/pchtxt/missingNsobid");
         return result;
     }
 
-    result.ipsData = generateIPS32(patches);
+    for (auto& sec : sections) {
+        // Files that never use @enabled/@disabled are treated as "always enabled"
+        std::vector<Patch>& patches = sec.sawToggle ? sec.enabledPatches : sec.implicitPatches;
+        if (patches.empty()) continue;
+
+        // Merge sections that repeat the same build id
+        Module* target = nullptr;
+        for (auto& m : result.modules) {
+            if (m.nsobid == sec.nsobid) target = &m;
+        }
+        int records = 0;
+        std::vector<uint8_t> ips = generateIPS32(patches, records);
+        if (target) {
+            std::vector<uint8_t> merged;
+            if (mergeIps32(target->ipsData, ips, merged)) {
+                target->ipsData = std::move(merged);
+                target->patchCount += records;
+            }
+        } else {
+            Module mod;
+            mod.nsobid = sec.nsobid;
+            mod.ipsData = std::move(ips);
+            mod.patchCount = records;
+            result.modules.push_back(std::move(mod));
+        }
+    }
+
+    if (result.modules.empty()) {
+        result.errorMsg = firstError.empty() ? brls::getStr("other/pchtxt/noPatchFound") : firstError;
+        return result;
+    }
+
+    result.nsobid = result.modules.front().nsobid;
+    result.ipsData = result.modules.front().ipsData;
     result.success = true;
     return result;
+}
+
+bool PchtxtConverter::mergeIps32(const std::vector<uint8_t>& base, const std::vector<uint8_t>& extra, std::vector<uint8_t>& out) {
+    if (!isIps32Blob(base) || !isIps32Blob(extra)) return false;
+    out.clear();
+    out.reserve(base.size() + extra.size() - 9);
+    out.insert(out.end(), base.begin(), base.end() - 4);           // header + base records
+    out.insert(out.end(), extra.begin() + 5, extra.end());          // extra records + footer
+    return true;
 }

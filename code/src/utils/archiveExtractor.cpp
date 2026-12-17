@@ -20,6 +20,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -310,52 +311,352 @@ bool dirHasSwitchAssets(const std::string& dirPath) {
     return false;
 }
 
-/** @brief If sibling variant directories each ship colliding romfs/exefs trees, keep only the primary variant */
-bool resolveMultiVariantCollisions(const std::string& rootDir, const std::string& gameTid) {
-    std::string cur = rootDir;
-    for (int depth = 0; depth < 3; ++depth) {
-        auto entries = fs::listItems(cur);
-        std::vector<std::string> subdirs;
-        for (const auto& e : entries) {
-            if (!e.isFile && !e.name.empty() && e.name[0] != '.') {
-                subdirs.push_back(e.name);
+/** @brief Folder names that ARE the install layout (never a "variant" that may be dropped) */
+bool isStructuralDirName(const std::string& name) {
+    std::string low = toLowerCopy(name);
+    if (low == "romfs" || low == "romfslite" || low == "exefs" || low == "exefs_patches" ||
+        low == "nro_patches" || low == "cheats" || low == "atmosphere" || low == "contents" ||
+        low == "ultimate" || low == "titles") {
+        return true;
+    }
+    if (low.size() == 16) {
+        for (char c : low) {
+            if (!std::isxdigit(static_cast<unsigned char>(c))) return false;
+        }
+        return true; // bare Title ID folder (contents/<TID>/...)
+    }
+    return false;
+}
+
+/** @brief Read the "@nsobid-<hex>" build id of a pchtxt file (first 8 KiB only) */
+std::string peekPchtxtNsobid(const std::string& path) {
+    FileCloseGuard fp(std::fopen(path.c_str(), "rb"));
+    if (!fp.fp) return {};
+    char buf[8192];
+    size_t n = std::fread(buf, 1, sizeof(buf) - 1, fp.fp);
+    buf[n] = '\0';
+    std::string text = toLowerCopy(std::string(buf, n));
+    size_t pos = text.find("@nsobid-");
+    if (pos == std::string::npos) return {};
+    pos += 8;
+    std::string id;
+    while (pos < text.size() && std::isxdigit(static_cast<unsigned char>(text[pos])) && id.size() < 64) {
+        id.push_back(text[pos++]);
+    }
+    return id;
+}
+
+/**
+ * @brief Collect the normalized install targets of every file below dir.
+ *        relPrefix is prepended so structural folders (romfs/, exefs/...) keep their keyword.
+ *        pchtxt files collide by NSO build id, because two pchtxt for the same build would be merged.
+ */
+void collectTargetKeys(const std::string& dir, const std::string& relPrefix, const std::string& gameTid,
+                       std::unordered_set<std::string>& out, int* fileCount = nullptr) {
+    std::vector<std::pair<std::string, std::string>> stack; // abs, rel
+    stack.push_back({dir, relPrefix});
+    while (!stack.empty()) {
+        auto [cur, rel] = std::move(stack.back());
+        stack.pop_back();
+        fs::DirReader reader;
+        if (reader.open(cur) != 0) continue;
+        std::vector<fs::DirEntry> batch;
+        while (reader.read(batch) == 0 && !batch.empty()) {
+            for (const auto& e : batch) {
+                if (e.name.empty() || e.name[0] == '.') continue;
+                std::string abs = cur + "/" + e.name;
+                std::string childRel = rel.empty() ? e.name : rel + "/" + e.name;
+                if (!e.isFile) {
+                    stack.push_back({std::move(abs), std::move(childRel)});
+                    continue;
+                }
+                if (endsWithIgnoreCase(e.name, ".pchtxt")) {
+                    std::string id = peekPchtxtNsobid(abs);
+                    out.insert("pchtxt:" + (id.empty() ? toLowerCopy(e.name) : id));
+                    if (fileCount) ++*fileCount;
+                    continue;
+                }
+                std::string target = ModInstaller::targets::buildTargetPath(childRel, gameTid);
+                if (!target.empty()) {
+                    out.insert(toLowerCopy(target));
+                    if (fileCount) ++*fileCount;
+                }
             }
         }
-        if (subdirs.empty()) return false;
+    }
+}
 
-        if (subdirs.size() == 1) {
-            cur = cur + "/" + subdirs[0];
+bool setsIntersect(const std::unordered_set<std::string>& a, const std::unordered_set<std::string>& b) {
+    const auto& small = a.size() <= b.size() ? a : b;
+    const auto& large = a.size() <= b.size() ? b : a;
+    for (const auto& k : small) {
+        if (large.count(k)) return true;
+    }
+    return false;
+}
+
+/** @brief Parse "1.6", "v1.9.0", "ver1.2" tokens from free text (skips scale factors like "1.5x") */
+std::vector<std::vector<int>> extractVersionTokens(const std::string& text) {
+    std::vector<std::vector<int>> tokens;
+    const std::string low = toLowerCopy(text);
+    size_t i = 0;
+    while (i < low.size()) {
+        if (!std::isdigit(static_cast<unsigned char>(low[i])) ||
+            (i > 0 && (std::isdigit(static_cast<unsigned char>(low[i - 1])) || low[i - 1] == '.'))) {
+            ++i;
+            continue;
+        }
+        std::vector<int> parts;
+        size_t j = i;
+        while (j < low.size()) {
+            size_t start = j;
+            int value = 0;
+            while (j < low.size() && std::isdigit(static_cast<unsigned char>(low[j])) && j - start < 4) {
+                value = value * 10 + (low[j] - '0');
+                ++j;
+            }
+            if (j == start) break;
+            parts.push_back(value);
+            if (j + 1 < low.size() && low[j] == '.' && std::isdigit(static_cast<unsigned char>(low[j + 1]))) {
+                ++j;
+                continue;
+            }
+            break;
+        }
+        bool scaleFactor = j < low.size() && (low[j] == 'x' || low[j] == '%');
+        if (parts.size() >= 2 && parts.size() <= 4 && !scaleFactor) tokens.push_back(std::move(parts));
+        i = std::max(j, i + 1);
+    }
+    return tokens;
+}
+
+} // namespace
+
+int versionAffinity(const std::string& text, const std::string& localVersion) {
+    auto localTokens = extractVersionTokens(localVersion);
+    if (localTokens.empty()) return 0;
+    const auto& local = localTokens.front();
+    auto tokens = extractVersionTokens(text);
+    bool mentionsOther = false;
+    for (const auto& t : tokens) {
+        // Only numbers sharing the game's major version are treated as game versions;
+        // "v2.1" in a file name is far more likely the mod's own version.
+        if (t.empty() || t[0] != local[0]) continue;
+        bool match = true;
+        for (size_t k = 0; k < t.size(); ++k) {
+            int b = k < local.size() ? local[k] : 0; // "1.6" matches local "1.6.0"
+            if (t[k] != b) {
+                match = false;
+                break;
+            }
+        }
+        if (match) return 1;
+        mentionsOther = true;
+    }
+    return mentionsOther ? -1 : 0;
+}
+
+namespace {
+
+int variantChoiceScore(const std::string& name, const std::string& versionHint) {
+    int score = variantPriorityScore(name);
+    int affinity = versionAffinity(name, versionHint);
+    if (affinity > 0) score -= 500;
+    else if (affinity < 0) score += 300;
+    return score;
+}
+
+/** @brief Delete files of the structural base folders whose install target is overridden by the chosen variant */
+void removeOverriddenBaseFiles(const std::string& parent, const std::vector<std::string>& structuralDirs,
+                               const std::unordered_set<std::string>& chosenTargets, const std::string& gameTid) {
+    for (const auto& sd : structuralDirs) {
+        std::vector<std::pair<std::string, std::string>> stack;
+        stack.push_back({parent + "/" + sd, sd});
+        while (!stack.empty()) {
+            auto [cur, rel] = std::move(stack.back());
+            stack.pop_back();
+            auto items = fs::listItems(cur);
+            for (const auto& e : items) {
+                if (e.name.empty() || e.name[0] == '.') continue;
+                std::string abs = cur + "/" + e.name;
+                std::string childRel = rel + "/" + e.name;
+                if (!e.isFile) {
+                    stack.push_back({std::move(abs), std::move(childRel)});
+                    continue;
+                }
+                std::string key;
+                if (endsWithIgnoreCase(e.name, ".pchtxt")) {
+                    std::string id = peekPchtxtNsobid(abs);
+                    key = "pchtxt:" + (id.empty() ? toLowerCopy(e.name) : id);
+                } else {
+                    std::string target = ModInstaller::targets::buildTargetPath(childRel, gameTid);
+                    if (!target.empty()) key = toLowerCopy(target);
+                }
+                if (!key.empty() && chosenTargets.count(key)) fs::deleteFile(abs);
+            }
+        }
+    }
+}
+
+/**
+ * @brief Find a folder level whose sibling sub-folders install colliding files (i.e. alternative
+ *        versions of the same mod such as "For 1.6.0/" vs "For 1.9.0/", "Normal/" vs "Name Change/").
+ *        Structural folders (romfs/, exefs/, contents/...) at that level form the "base" option and are
+ *        never offered for deletion; non-colliding extra folders (add-ons) are left untouched.
+ */
+bool findVariantChoiceImpl(const std::string& extractDir, const std::string& gameTid,
+                           const std::string& versionHint, VariantChoice& out) {
+    std::string cur = extractDir;
+    std::string curRel;
+    for (int depth = 0; depth < 5; ++depth) {
+        auto entries = fs::listItems(cur);
+        std::vector<std::string> structural;
+        std::vector<std::string> others;
+        for (const auto& e : entries) {
+            if (e.isFile || e.name.empty() || e.name[0] == '.') continue;
+            if (isStructuralDirName(e.name)) structural.push_back(e.name);
+            else if (!isIgnoredHelperDirName(e.name)) others.push_back(e.name);
+        }
+        if (structural.empty() && others.empty()) return false;
+
+        // Transparent single wrapper folder ("ModName/...") → descend
+        if (structural.empty() && others.size() == 1) {
+            curRel = curRel.empty() ? others[0] : curRel + "/" + others[0];
+            cur += "/" + others[0];
             continue;
         }
 
-        // Check if multiple sibling subdirectories each contain installable files
-        std::vector<std::string> installableSubs;
-        for (const auto& sub : subdirs) {
-            auto subScan = inspectDirInstallability(cur + "/" + sub, gameTid);
-            if (subScan.hasInstallable) installableSubs.push_back(sub);
+        std::unordered_set<std::string> baseTargets;
+        for (const auto& sd : structural) collectTargetKeys(cur + "/" + sd, sd, gameTid, baseTargets);
+
+        struct Candidate {
+            std::string name;
+            std::unordered_set<std::string> targets;
+            int files = 0;
+        };
+        std::vector<Candidate> candidates;
+        for (const auto& name : others) {
+            Candidate c;
+            c.name = name;
+            collectTargetKeys(cur + "/" + name, "", gameTid, c.targets, &c.files);
+            if (!c.targets.empty()) candidates.push_back(std::move(c));
         }
 
-        if (installableSubs.size() >= 2) {
-            // Pick the best primary variant and remove the other colliding variants
-            std::string best = installableSubs[0];
-            int bestScore = variantPriorityScore(best);
-            for (size_t i = 1; i < installableSubs.size(); ++i) {
-                int sc = variantPriorityScore(installableSubs[i]);
-                if (sc < bestScore) {
-                    bestScore = sc;
-                    best = installableSubs[i];
-                }
+        std::vector<size_t> colliding;
+        for (size_t i = 0; i < candidates.size(); ++i) {
+            bool hit = setsIntersect(candidates[i].targets, baseTargets);
+            for (size_t j = 0; !hit && j < candidates.size(); ++j) {
+                if (i != j && setsIntersect(candidates[i].targets, candidates[j].targets)) hit = true;
             }
-            for (const auto& sub : installableSubs) {
-                if (sub != best) {
-                    fs::removeDirAll(cur + "/" + sub);
-                }
-            }
-            return true;
+            if (hit) colliding.push_back(i);
         }
-        return false;
+
+        if (colliding.empty()) {
+            // No collision at this level: maybe it is nested inside one single variant folder
+            if (structural.empty() && candidates.size() == 1) {
+                curRel = curRel.empty() ? candidates[0].name : curRel + "/" + candidates[0].name;
+                cur += "/" + candidates[0].name;
+                continue;
+            }
+            return false;
+        }
+
+        out = VariantChoice{};
+        out.parentRel = curRel;
+        out.structuralDirs = structural;
+        out.hasBase = !baseTargets.empty();
+        if (out.hasBase) {
+            VariantOption base;
+            base.label = brls::getStr("other/installer/variantBase");
+            base.fileCount = static_cast<int>(baseTargets.size());
+            out.options.push_back(std::move(base));
+        }
+        for (size_t idx : colliding) {
+            VariantOption opt;
+            opt.label = candidates[idx].name;
+            opt.relPath = candidates[idx].name;
+            opt.fileCount = candidates[idx].files;
+            out.options.push_back(std::move(opt));
+        }
+        if (out.options.size() < 2) return false;
+
+        // Recommend: base folder when present (it is what the author ships by default), unless a
+        // variant explicitly targets the installed game version; otherwise the cleanest variant name.
+        size_t best = 0;
+        int bestScore = std::numeric_limits<int>::max();
+        for (size_t i = 0; i < out.options.size(); ++i) {
+            const auto& o = out.options[i];
+            // The base layout is the author's default; only an explicit match with the installed
+            // game version (score <= -490) can beat it.
+            int sc = o.relPath.empty() ? -100 : variantChoiceScore(o.relPath, versionHint);
+            if (sc < bestScore) {
+                bestScore = sc;
+                best = i;
+            }
+        }
+        out.options[best].recommended = true;
+        out.recommendedIndex = best;
+        return true;
     }
     return false;
+}
+
+bool applyVariantChoiceImpl(const std::string& extractDir, const std::string& gameTid,
+                            const VariantChoice& choice, size_t index) {
+    if (index >= choice.options.size()) return false;
+    std::string parent = choice.parentRel.empty() ? extractDir : extractDir + "/" + choice.parentRel;
+    const auto& chosen = choice.options[index];
+
+    for (size_t i = 0; i < choice.options.size(); ++i) {
+        if (i == index || choice.options[i].relPath.empty()) continue;
+        fs::removeDirAll(parent + "/" + choice.options[i].relPath);
+    }
+
+    // A variant chosen over the base replaces the base files it overrides (keeps the rest of the base)
+    if (!chosen.relPath.empty() && choice.hasBase) {
+        std::unordered_set<std::string> chosenTargets;
+        collectTargetKeys(parent + "/" + chosen.relPath, "", gameTid, chosenTargets);
+        removeOverriddenBaseFiles(parent, choice.structuralDirs, chosenTargets, gameTid);
+    }
+    return true;
+}
+
+/** @brief Resolve every colliding variant group automatically (recommended option), deepest-first safe loop */
+bool resolveMultiVariantCollisions(const std::string& rootDir, const std::string& gameTid, const std::string& versionHint) {
+    bool changed = false;
+    for (int round = 0; round < 4; ++round) {
+        VariantChoice choice;
+        if (!findVariantChoiceImpl(rootDir, gameTid, versionHint, choice)) break;
+        applyVariantChoiceImpl(rootDir, gameTid, choice, choice.recommendedIndex);
+        changed = true;
+    }
+    return changed;
+}
+
+bool isNestedArchiveName(const std::string& name) {
+    return endsWithIgnoreCase(name, ".zip") || endsWithIgnoreCase(name, ".rar") || endsWithIgnoreCase(name, ".7z");
+}
+
+/** @brief ".part2.rar" / ".part02.rar" style volumes beyond the first one */
+bool isSecondaryRarVolume(const std::string& name) {
+    std::string low = toLowerCopy(name);
+    size_t p = low.rfind(".part");
+    if (p == std::string::npos || !endsWithIgnoreCase(low, ".rar")) return false;
+    size_t q = p + 5;
+    int num = 0;
+    bool digits = false;
+    while (q < low.size() && std::isdigit(static_cast<unsigned char>(low[q]))) {
+        num = num * 10 + (low[q] - '0');
+        digits = true;
+        ++q;
+    }
+    return digits && num > 1;
+}
+
+std::string rarVolumeStem(const std::string& name) {
+    std::string low = toLowerCopy(name);
+    size_t p = low.rfind(".part");
+    return p == std::string::npos ? low : low.substr(0, p);
 }
 
 /** @brief Remove all non-dot children of dir except the specified keepName */
@@ -700,6 +1001,7 @@ ExtractResult extractOpenArchive(
         return true;
     };
     struct archive_entry* entry = nullptr;
+    int retries = 0;
 
     while (true) {
         if (token.stop_requested()) {
@@ -710,17 +1012,28 @@ ExtractResult extractOpenArchive(
 
         int rc = archive_read_next_header(arc, &entry);
         if (rc == ARCHIVE_EOF) break;
-        if (rc < ARCHIVE_WARN) {
+        if (rc == ARCHIVE_RETRY && ++retries <= 3) continue;
+        if (rc < ARCHIVE_WARN || rc == ARCHIVE_RETRY) {
             const char* errStr = archive_error_string(arc);
             result.error = (errStr && *errStr) ? std::string(errStr) : brls::getStr("other/installer/zipExtractFailed");
             fs::removeDirAll(destDir);
             return result;
         }
+        retries = 0;
 
-        const char* rawPath = archive_entry_pathname(entry);
+        // Prefer the UTF-8 name: the plain pathname is converted to the (C) locale and can mangle accents
+        const char* rawPath = archive_entry_pathname_utf8(entry);
+        if (!rawPath || !*rawPath) rawPath = archive_entry_pathname(entry);
         if (!rawPath || !*rawPath) {
             archive_read_data_skip(arc);
             continue;
+        }
+
+        if (archive_entry_is_data_encrypted(entry) || archive_entry_is_metadata_encrypted(entry)) {
+            // Password-protected archives cannot be extracted on the console; report it clearly
+            result.error = brls::getStr("other/installer/archiveEncrypted");
+            fs::removeDirAll(destDir);
+            return result;
         }
 
         if (archive_entry_symlink(entry) != nullptr || archive_entry_hardlink(entry) != nullptr) {
@@ -909,11 +1222,20 @@ bool isZipReadyForDirectInstall(const std::string& zipPath, const std::string& g
     ZipReader zip(zipPath);
     if (!zip.isOpen() || zip.files().empty()) return false;
 
+    // Password-protected entries cannot be read by miniz: route through libarchive for a clear error
+    if (zip.hasEncryptedEntries()) return false;
+
     bool hasInstallable = false;
     std::unordered_set<std::string> seenTargets;
+    std::unordered_set<std::string> pchtxtParents;
 
     for (const auto& entry : zip.files()) {
         if (endsWithIgnoreCase(entry.path, ".pchtxt")) {
+            // pchtxt spread over several folders may be alternative variants (30fps/ vs 60fps/):
+            // extract so variant detection can compare their build ids
+            auto slash = entry.path.rfind('/');
+            pchtxtParents.insert(toLowerCopy(slash == std::string::npos ? std::string() : entry.path.substr(0, slash)));
+            if (pchtxtParents.size() > 1) return false;
             hasInstallable = true;
             continue;
         }
@@ -927,19 +1249,103 @@ bool isZipReadyForDirectInstall(const std::string& zipPath, const std::string& g
     return hasInstallable;
 }
 
+int expandNestedArchives(const std::string& extractDir, std::stop_token token) {
+    int expanded = 0;
+    for (int round = 0; round < 2; ++round) {
+        if (token.stop_requested()) break;
+        if (inspectDirInstallability(extractDir, "0000000000000000").hasInstallable) break;
+
+        // Collect archives up to 3 levels deep (mods often ship "Mod.zip" > "1.6.zip" + "1.9.zip")
+        struct Nested {
+            std::string dir;
+            std::string name;
+        };
+        std::vector<Nested> found;
+        std::vector<std::pair<std::string, int>> stack;
+        stack.push_back({extractDir, 0});
+        while (!stack.empty()) {
+            auto [cur, depth] = std::move(stack.back());
+            stack.pop_back();
+            auto items = fs::listItems(cur);
+            for (const auto& e : items) {
+                if (e.name.empty() || e.name[0] == '.') continue;
+                if (!e.isFile) {
+                    if (depth < 3) stack.push_back({cur + "/" + e.name, depth + 1});
+                    continue;
+                }
+                if (isNestedArchiveName(e.name) && !isSecondaryRarVolume(e.name)) found.push_back({cur, e.name});
+            }
+        }
+        if (found.empty()) break;
+
+        int roundExpanded = 0;
+        for (const auto& n : found) {
+            if (token.stop_requested()) break;
+            std::string archivePath = n.dir + "/" + n.name;
+            std::string stem = n.name.substr(0, n.name.rfind('.'));
+            if (endsWithIgnoreCase(stem, ".part1") || endsWithIgnoreCase(stem, ".part01") || endsWithIgnoreCase(stem, ".part001")) {
+                stem = stem.substr(0, stem.rfind('.'));
+            }
+            std::string dest = fs::ensureUniqueDirPath(n.dir + "/" + (stem.empty() ? std::string("archive") : stem));
+
+            // Gather every volume of a multi-part RAR that lives next to this first volume
+            std::vector<std::string> volumes;
+            std::string lowName = toLowerCopy(n.name);
+            if (lowName.find(".part") != std::string::npos && endsWithIgnoreCase(lowName, ".rar")) {
+                std::string volStem = rarVolumeStem(n.name);
+                auto siblings = fs::listItems(n.dir);
+                for (const auto& s : siblings) {
+                    if (s.isFile && endsWithIgnoreCase(s.name, ".rar") && rarVolumeStem(s.name) == volStem) {
+                        volumes.push_back(n.dir + "/" + s.name);
+                    }
+                }
+                std::sort(volumes.begin(), volumes.end());
+            }
+
+            ExtractResult r = volumes.size() > 1
+                ? extractMultiVolumeToDir(volumes, dest, {}, token)
+                : extractToDir(archivePath, dest, {}, token);
+            if (!r.success) continue;
+            if (volumes.size() > 1) {
+                for (const auto& v : volumes) fs::deleteFile(v);
+            } else {
+                fs::deleteFile(archivePath);
+            }
+            ++roundExpanded;
+        }
+        expanded += roundExpanded;
+        if (roundExpanded == 0) break;
+    }
+    return expanded;
+}
+
+bool findVariantChoice(const std::string& extractDir, const std::string& gameTid,
+                       const std::string& gameVersionHint, VariantChoice& out) {
+    return findVariantChoiceImpl(extractDir, toUpperCopy(gameTid), gameVersionHint, out);
+}
+
+bool applyVariantChoice(const std::string& extractDir, const std::string& gameTid,
+                        const VariantChoice& choice, size_t index) {
+    return applyVariantChoiceImpl(extractDir, toUpperCopy(gameTid), choice, index);
+}
+
 bool normalizeExtractedModDir(
     const std::string& extractDir,
     const std::string& gameTid,
-    const std::string& modDirName) {
+    const std::string& modDirName,
+    const std::string& gameVersionHint) {
 
     std::string upperTid = toUpperCopy(gameTid);
 
     // 0. Check if directory is already directly installable (and resolve multi-variant collisions if any)
     auto initialScan = inspectDirInstallability(extractDir, upperTid);
+    if (!initialScan.hasInstallable && !initialScan.hasPcOnly && expandNestedArchives(extractDir) > 0) {
+        initialScan = inspectDirInstallability(extractDir, upperTid);
+    }
     if (initialScan.hasInstallable) {
-        if (initialScan.hasTargetCollision) {
-            resolveMultiVariantCollisions(extractDir, upperTid);
-        }
+        // pchtxt collisions (same build id in two variants) are not visible in hasTargetCollision,
+        // so always run the variant resolver; it is a no-op when nothing collides.
+        resolveMultiVariantCollisions(extractDir, upperTid, gameVersionHint);
         flattenPurePchtxtDir(extractDir, upperTid);
         return true;
     }
