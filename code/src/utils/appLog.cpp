@@ -14,6 +14,7 @@
 #include "utils/format.hpp"
 #include "utils/fsHelper.hpp"
 #include "utils/gameNacp.hpp"
+#include "utils/saltyNx.hpp"
 
 #include <algorithm>
 #include <borealis/core/logger.hpp>
@@ -32,7 +33,9 @@ namespace appLog {
 namespace {
 
 constexpr size_t MAX_SESSION_LOG_BYTES = 2 * 1024 * 1024; // 2 MB cap per session
-constexpr int MAX_CRASH_REPORTS_TO_COPY = 3;
+constexpr int MAX_CRASH_REPORTS_TO_COPY = 3;   // newest reports of this app
+constexpr int MAX_GAME_CRASH_REPORTS_TO_COPY = 3; // newest reports of games / other programs
+constexpr int MAX_ERPT_REPORTS_TO_COPY = 5;
 constexpr size_t TAIL_LINES_IN_REPORT = 120;
 
 std::mutex g_logMutex;
@@ -297,17 +300,22 @@ std::vector<CrashReportEntry> findNewestCrashReports(int maxCount) {
     }
     closedir(dir);
 
-    // Prioritize crash reports belonging to this app first, then newest by mtime / hex timestamp name
+    // Newest first; this app's own reports and game reports get separate budgets so old app crashes never push out
+    // the game crash the user is actually troubleshooting
     std::sort(out.begin(), out.end(), [](const CrashReportEntry& a, const CrashReportEntry& b) {
-        if (a.meta.isThisApp != b.meta.isThisApp) return a.meta.isThisApp > b.meta.isThisApp;
         if (a.mtime != b.mtime) return a.mtime > b.mtime;
         return a.name > b.name;
     });
-
-    if (static_cast<int>(out.size()) > maxCount) {
-        out.resize(static_cast<size_t>(maxCount));
+    std::vector<CrashReportEntry> picked;
+    int appCount = 0, gameCount = 0;
+    for (auto& e : out) {
+        int& count = e.meta.isThisApp ? appCount : gameCount;
+        int limit = e.meta.isThisApp ? maxCount : MAX_GAME_CRASH_REPORTS_TO_COPY;
+        if (count >= limit) continue;
+        ++count;
+        picked.push_back(std::move(e));
     }
-    return out;
+    return picked;
 }
 
 void clearDirectoryFiles(const std::string& dirPath) {
@@ -420,6 +428,57 @@ std::string collectExefsPatchesSummary() {
     }
     closedir(dir);
     return out.empty() ? "  (none)\n" : out;
+}
+
+/** @brief Reads the msgpack string stored under key in an Atmosphere erpt report ("ErrorCode" -> "2168-0002") */
+std::string msgpackStrField(const std::vector<uint8_t>& d, const std::string& key) {
+    if (key.empty() || key.size() > 31) return {};
+    std::string needle(1, static_cast<char>(0xA0 | key.size()));
+    needle += key;
+    auto it = std::search(d.begin(), d.end(), needle.begin(), needle.end());
+    if (it == d.end()) return {};
+    size_t p = static_cast<size_t>(it - d.begin()) + needle.size();
+    if (p >= d.size()) return {};
+    uint8_t tag = d[p++];
+    size_t len = 0;
+    if ((tag & 0xE0) == 0xA0) len = tag & 0x1F;
+    else if (tag == 0xD9 && p < d.size()) len = d[p++];
+    else return {};
+    if (p + len > d.size() || len > 64) return {};
+    std::string out(d.begin() + static_cast<std::ptrdiff_t>(p), d.begin() + static_cast<std::ptrdiff_t>(p + len));
+    for (char c : out) {
+        if (static_cast<unsigned char>(c) < 0x20 || static_cast<unsigned char>(c) > 0x7E) return {};
+    }
+    return out;
+}
+
+struct ErptEntry {
+    std::string name;
+    std::string fullPath;
+    time_t mtime = 0;
+};
+
+/** @brief Newest Atmosphere error reports: games that fail before creport can catch them (loader errors, aborts) */
+std::vector<ErptEntry> findNewestErptReports(int maxCount) {
+    std::vector<ErptEntry> out;
+    static const char* kErptDir = "/atmosphere/erpt_reports";
+    DIR* dir = opendir(kErptDir);
+    if (!dir) return out;
+    while (struct dirent* ent = readdir(dir)) {
+        if (!ent->d_name || ent->d_name[0] == '.') continue;
+        std::string full = std::string(kErptDir) + "/" + ent->d_name;
+        struct stat st{};
+        if (stat(full.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0 && st.st_size < 512 * 1024) {
+            out.push_back({ent->d_name, std::move(full), st.st_mtime});
+        }
+    }
+    closedir(dir);
+    std::sort(out.begin(), out.end(), [](const ErptEntry& a, const ErptEntry& b) {
+        if (a.mtime != b.mtime) return a.mtime > b.mtime;
+        return a.name > b.name;
+    });
+    if (static_cast<int>(out.size()) > maxCount) out.resize(static_cast<size_t>(maxCount));
+    return out;
 }
 
 std::string collectActiveCheatsSummary() {
@@ -645,8 +704,8 @@ CollectResult collectDiagnosticBundle(const std::string& extraContext) {
     // 4. Copy up to 3 newest Atmosphere crash reports if present (app crashes prioritized)
     auto crashReports = findNewestCrashReports(MAX_CRASH_REPORTS_TO_COPY);
     std::string crashExportDir = exportBase + "crash_reports";
+    if (fs::dirExists(crashExportDir)) clearDirectoryFiles(crashExportDir); // never ship stale reports from an older export
     if (!crashReports.empty() && fs::ensureDir(crashExportDir)) {
-        clearDirectoryFiles(crashExportDir);
         for (const auto& cr : crashReports) {
             std::string dst = crashExportDir + "/" + cr.name;
             if (copyFileStream(cr.fullPath, dst)) {
@@ -661,6 +720,23 @@ CollectResult collectDiagnosticBundle(const std::string& extraContext) {
                 label += ")";
                 exportedFiles.push_back(std::move(label));
             }
+        }
+    }
+
+    // 4b. Atmosphere error reports (error code of every "The software was closed because an error occurred")
+    std::string erptSummary;
+    auto erptReports = findNewestErptReports(MAX_ERPT_REPORTS_TO_COPY);
+    std::string erptExportDir = exportBase + "erpt_reports";
+    if (fs::dirExists(erptExportDir)) clearDirectoryFiles(erptExportDir);
+    if (!erptReports.empty() && fs::ensureDir(erptExportDir)) {
+        for (const auto& er : erptReports) {
+            auto bytes = fs::readFile(er.fullPath);
+            std::string code = msgpackStrField(bytes, "ErrorCode");
+            std::string program = msgpackStrField(bytes, "ProgramId");
+            if (program.empty()) program = msgpackStrField(bytes, "ApplicationId");
+            erptSummary += "  - " + formatTimeT(er.mtime) + "  error " + (code.empty() ? std::string("?") : code) +
+                           (program.empty() ? "" : "  program " + program) + "  (" + er.name + ")\n";
+            if (copyFileStream(er.fullPath, erptExportDir + "/" + er.name)) exportedFiles.push_back("erpt_reports/" + er.name);
         }
     }
 
@@ -699,6 +775,10 @@ CollectResult collectDiagnosticBundle(const std::string& extraContext) {
     report += collectContentModsSummary();
     report += "\nExefs Patches (/atmosphere/exefs_patches):\n";
     report += collectExefsPatchesSummary();
+    report += "\nSaltyNX (injects into every game unless excluded with X<TID>):\n";
+    report += saltyNx::diagnosticSummary();
+    report += "\nRecent Error Reports (/atmosphere/erpt_reports):\n";
+    report += erptSummary.empty() ? std::string("  (none)\n") : erptSummary;
     report += "\nActive Atmosphere Cheats on SD:\n";
     report += collectActiveCheatsSummary();
 

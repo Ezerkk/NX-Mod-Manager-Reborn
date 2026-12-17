@@ -48,6 +48,7 @@ struct InstallResult {
     int overwrittenCount = 0;   // 备份后替换的冲突文件数
     std::string codeModWarning; // Other code mods (exefs/subsdk*) already active for this game, e.g. "subsdk5 (Zonai Hookshot)"
     int coreTableConflictCount = 0; // conflicts on whole-game tables (TotK RSDB/Mals/GameDataList, BotW ActorInfo...)
+    bool saltyNxRisk = false;         // mod adds a code module (subsdk / main.npdm) and SaltyNX injects into this game
     bool hasRuntimeMergeData = false; // incoming mod merges its own table entries at runtime (e.g. Zonai Fieldworks)
 };
 

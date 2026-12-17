@@ -9,6 +9,7 @@
 #include "utils/appLog.hpp"
 #include "utils/format.hpp"
 #include "utils/fsHelper.hpp"
+#include "utils/saltyNx.hpp"
 #include "utils/zipReader.hpp"
 #include <algorithm>
 #include <cctype>
@@ -114,6 +115,16 @@ InstallResult install(const ModInfo& mod, const GameInfo& game, ModGameType modG
         result.codeModWarning = detectOtherCodeMods(inspectModLayout(mod), game, allMods);
         if (!result.codeModWarning.empty()) {
             appLog::warn("Installer", "'" + mod.displayName + "' adds a code module while other code mods are active: " + result.codeModWarning);
+        }
+        auto layout = inspectModLayout(mod);
+        bool addsCodeModule = std::any_of(layout.exefsNames.begin(), layout.exefsNames.end(), [](const std::string& n) {
+            return n.rfind("subsdk", 0) == 0 || n == "main.npdm";
+        });
+        std::string tid = format::appIdHex(game.appId);
+        if (addsCodeModule && saltyNx::injectsInto(tid)) {
+            result.saltyNxRisk = true;
+            appLog::warn("Installer", "'" + mod.displayName + "' adds a code module and SaltyNX injects into " + tid +
+                                          " (no X" + tid + " line in /SaltySD/exceptions.txt)");
         }
     }
     return result;

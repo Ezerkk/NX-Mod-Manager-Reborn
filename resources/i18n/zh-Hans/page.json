@@ -420,7 +420,8 @@
     "compatLooseUiIcons": "提示：散装 PNG 图标需在电脑端手动注入 menu.sarc",
     "incompatibleDownloadWarn": "警告：该文件结构疑似不兼容 Nintendo Switch，安装大概率会失败。\n是否仍然下载？",
     "pcManagerDownloadWarn": "警告：此文件是 BCML/UKMM/TKMM 差分包，必须先在电脑端合并导出。\n直接解压到 Switch 会导致无法启动或无限加载！\n是否仍然下载？",
-    "extracting": "正在解压 {}..."
+    "extracting": "正在解压 {}...",
+    "filesBehindUpdate": "可下载的文件上传于{2}，但作者在{1}发布了更新 {0}，却没有向 GameBanana 上传新文件。最新版本可能只在作者自己的网站提供（见描述）。"
   },
   "modList": {
     "sortAsc": "排序：升",
@@ -574,6 +575,7 @@
     "installSkippedNote": "已跳过并保留现有：{} 个文件",
     "installOverwrittenNote": "已备份并覆盖：{} 个文件",
     "installCodeModNote": "注意：此模组包含代码（exefs），且该游戏已有其他代码模组生效：{}\n多个代码模组同时启用可能导致游戏无法启动（合集包已包含其他模组）。如无法启动，请停用其中一个。",
+    "installSaltyNxNote": "注意：SaltyNX（FPSLocker/ReverseNX 使用）已启用并会向此游戏注入代码。与代码（exefs）MOD 同时使用时，游戏可能在启动时报错退出。如出现此情况，请在 /SaltySD/exceptions.txt 中添加一行 X{}，或禁用 SaltyNX 后重试。",
     "installCoreTableNote": "注意：其中 {} 个文件是游戏核心数据表（RSDB、文本、GameData、音效）。覆盖会删除另一个模组的条目，通常会导致游戏崩溃。",
     "installRuntimeMergeHint": "此模组自带合并数据：请选择“保留现有文件”，它会在不删除另一模组条目的情况下添加自己的条目。",
     "installPcMergeHint": "这些数据表无法在主机上合并。若要同时使用两个模组，请使用 TKMM（电脑或 Switch 上的 TKMM-NX）/ BCML 合并，或只保留其中一个。",

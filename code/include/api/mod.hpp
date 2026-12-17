@@ -107,6 +107,8 @@ struct ModDetail {
     std::string description;
     int64_t fileSize = 0;
     std::string uploadTime;
+    std::string latestUpdateTime;   // When the author last posted an update (may be newer than every file)
+    bool filesBehindUpdate = false; // Last update posted >1 day after the newest downloadable file (files hosted elsewhere)
     int downloadCount = 0;
     int likeCount = 0;
     int dislikeCount = 0;

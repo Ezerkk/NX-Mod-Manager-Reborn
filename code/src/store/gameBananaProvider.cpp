@@ -1668,6 +1668,7 @@ api::mod::ModDetailResult GameBananaProvider::fetchModDetail(const StoreModDetai
     }
 
     // Extract downloadable files
+    int64_t newestFileTs = 0;
     yyjson_val* files = yyjson_obj_get(root, "_aFiles");
     if (files && yyjson_is_arr(files)) {
         size_t idx, max;
@@ -1685,12 +1686,19 @@ api::mod::ModDetailResult GameBananaProvider::fetchModDetail(const StoreModDetai
             info.description = htmlToPlainText(jsonStr(f, "_sDescription"));
 
             if (!info.downloadUrl.empty()) {
+                newestFileTs = std::max<int64_t>(newestFileTs, jsonInt64(f, "_tsDateAdded", 0));
                 if (d.fileSize == 0 && info.fileSize > 0) d.fileSize = info.fileSize;
                 if (d.fileCrc32.empty() && !info.checksum.empty()) d.fileCrc32 = info.checksum.substr(0, std::min<size_t>(info.checksum.size(), 8));
                 d.files.push_back(std::move(info));
             }
         }
     }
+
+    // Authors who moved distribution elsewhere keep posting updates without uploading files: flag it so the
+    // "updated X ago" header isn't mistaken for the age of the downloads
+    int64_t updatedTs = jsonInt64(root, "_tsDateUpdated", 0);
+    if (updatedTs > 0) d.latestUpdateTime = unixToIsoUtc(updatedTs);
+    d.filesBehindUpdate = newestFileTs > 0 && updatedTs > newestFileTs + 24 * 3600;
 
     // Build changelog if updates exist
     yyjson_val* updates = yyjson_obj_get(root, "_aUpdates");

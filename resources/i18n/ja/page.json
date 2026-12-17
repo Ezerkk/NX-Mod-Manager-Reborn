@@ -420,7 +420,8 @@
     "compatLooseUiIcons": "注: PNGアイコンはPCでmenu.sarcへ手動適用が必要です",
     "incompatibleDownloadWarn": "警告: このファイルはNintendo Switch非対応の構造のため、インストールに失敗する可能性が高いです。\nそれでもダウンロードしますか？",
     "pcManagerDownloadWarn": "警告: これはBCML/UKMM/TKMM用の差分パッケージです。\nPCでマージせずにSwitchへ直接導入すると、起動不能や無限ロードの原因になります！\nそれでもダウンロードしますか？",
-    "extracting": "{} を展開中..."
+    "extracting": "{} を展開中...",
+    "filesBehindUpdate": "ダウンロード可能なファイルは{2}にアップロードされたものですが、作者は{1}に更新 {0} を投稿し、GameBananaに新しいファイルを追加していません。最新版は作者のサイトでのみ配布されている可能性があります（説明を参照）。"
   },
   "modList": {
     "sortAsc": "並べ替え: 昇順",
@@ -574,6 +575,7 @@
     "installSkippedNote": "競合ファイルを保持: {} 件",
     "installOverwrittenNote": "バックアップ付きで上書き: {} 件",
     "installCodeModNote": "注意：このMODはコード（exefs）を含み、このゲームでは別のコードMODが有効です：{}\nコードMODを同時に使うとゲームが起動しなくなる場合があります（オールインワンパックは他のMODを含みます）。起動しない場合はどちらかを無効にしてください。",
+    "installSaltyNxNote": "注意：SaltyNX（FPSLocker/ReverseNX が使用）が有効で、このゲームにコードを注入します。コード（exefs）MODと併用すると、起動直後にエラーで終了することがあります。その場合は /SaltySD/exceptions.txt に X{} の行を追加するか、SaltyNX を無効にして再試行してください。",
     "installCoreTableNote": "注意：このうち {} 件はゲームの中核テーブル（RSDB・テキスト・GameData・サウンド）です。上書きすると他のMODの項目が消え、ゲームがクラッシュすることがあります。",
     "installRuntimeMergeHint": "このMODは独自のマージデータを含みます。「既存を保持」を選ぶと、他のMODの項目を消さずに自分の項目を追加します。",
     "installPcMergeHint": "これらのテーブルは本体上ではマージできません。両方を使うにはTKMM（PC または Switch の TKMM-NX）/ BCML でマージするか、どちらか一方だけにしてください。",

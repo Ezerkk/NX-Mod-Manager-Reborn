@@ -420,7 +420,8 @@
     "compatLooseUiIcons": "Note: loose PNG icons require manual menu.sarc injection on PC",
     "incompatibleDownloadWarn": "WARNING: This archive does not look compatible with Nintendo Switch and will likely fail to install.\nDownload anyway?",
     "pcManagerDownloadWarn": "WARNING: This is a BCML/UKMM/TKMM differential package for PC.\nExtracting it directly onto Switch without PC merging causes crashes or infinite loading screens!\nDownload anyway?",
-    "extracting": "Extracting {}..."
+    "extracting": "Extracting {}...",
+    "filesBehindUpdate": "The downloadable files were uploaded {2}, but the author posted update {0} {1} without uploading new files to GameBanana. The newest version may only be on the author's own site (see the description)."
   },
   "modList": {
     "sortAsc": "Sort: Asc",
@@ -574,6 +575,7 @@
     "installSkippedNote": "Kept existing on conflict: {} file(s)",
     "installOverwrittenNote": "Overwritten with reversible backup: {} file(s)",
     "installCodeModNote": "Warning: this mod contains code (exefs) and another code mod is already active for this game: {}\nTwo code mods together can stop the game from starting (all-in-one packs already include other mods). If the game does not start, disable one of them.",
+    "installSaltyNxNote": "Warning: SaltyNX (used by FPSLocker/ReverseNX) is active and injects code into this game. Together with code (exefs) mods this can make the game close with an error right at launch. If that happens, add the line X{} to /SaltySD/exceptions.txt or disable SaltyNX and try again.",
     "installCoreTableNote": "Warning: {} of these files are core game tables (RSDB, texts, GameData, sounds). Replacing them deletes the other mod's entries and usually crashes the game.",
     "installRuntimeMergeHint": "This mod ships its own merge data: choose \"Keep Existing\" and it adds its entries without removing the other mod's.",
     "installPcMergeHint": "These tables cannot be merged on the console. To use both mods together, merge them with TKMM (on PC, or on Switch via TKMM-NX) / BCML, or keep only one of them.",

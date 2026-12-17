@@ -234,6 +234,7 @@ void ModList::startModInstallTask(int index, ModInstaller::ConflictPolicy policy
         int conflictCount = 0;
         int coreTableConflicts = 0;
         bool runtimeMerge = false;
+        bool saltyNxRisk = false;
         int mergedCount = 0;
         int skippedCount = 0;
         int overwrittenCount = 0;
@@ -251,6 +252,7 @@ void ModList::startModInstallTask(int index, ModInstaller::ConflictPolicy policy
             codeModWarning   = std::move(result.codeModWarning);
             coreTableConflicts = result.coreTableConflictCount;
             runtimeMerge     = result.hasRuntimeMergeData;
+            saltyNxRisk      = result.saltyNxRisk;
         } else {
             auto result = m_modManager.uninstallMod(index, progressCb);
             success     = result.success;
@@ -262,7 +264,7 @@ void ModList::startModInstallTask(int index, ModInstaller::ConflictPolicy policy
         std::string elapsed = format::elapsed(elapsedMs);
 
         bool cancelled = token.stop_requested();
-        brls::sync([this, index, installing, policy, success, cancelled, errorMsg = std::move(errorMsg), errorFile = std::move(errorFile), conflictMod = std::move(conflictMod), codeModWarning = std::move(codeModWarning), conflictCount, coreTableConflicts, runtimeMerge, mergedCount, skippedCount, overwrittenCount, elapsed, pageToken] {
+        brls::sync([this, index, installing, policy, success, cancelled, errorMsg = std::move(errorMsg), errorFile = std::move(errorFile), conflictMod = std::move(conflictMod), codeModWarning = std::move(codeModWarning), conflictCount, coreTableConflicts, runtimeMerge, saltyNxRisk, mergedCount, skippedCount, overwrittenCount, elapsed, pageToken] {
             deviceControl::CpuBoost::disable();
             deviceControl::HomeButton::enable();
             if (pageToken.stop_requested()) return;
@@ -276,6 +278,7 @@ void ModList::startModInstallTask(int index, ModInstaller::ConflictPolicy policy
                     if (skippedCount > 0) msg += "\n" + brls::getStr("page/modList/installSkippedNote", std::to_string(skippedCount));
                     if (overwrittenCount > 0) msg += "\n" + brls::getStr("page/modList/installOverwrittenNote", std::to_string(overwrittenCount));
                     if (!codeModWarning.empty()) msg += "\n\n" + brls::getStr("page/modList/installCodeModNote", codeModWarning);
+                    if (saltyNxRisk) msg += "\n\n" + brls::getStr("page/modList/installSaltyNxNote", format::appIdHex(m_modManager.game().appId));
                 }
                 auto onClose = [this, index] {
                     CustomDialog::close([this, index] {

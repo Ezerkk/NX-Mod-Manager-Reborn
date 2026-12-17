@@ -87,6 +87,17 @@ StoreModDetail::~StoreModDetail() {
     }
 }
 
+/** @brief "These files are older than the last update" notice (the update may only exist on the author's own site) */
+static std::string filesBehindUpdateNote(const api::mod::ModDetail& detail) {
+    std::string newestFile;
+    for (const auto& f : detail.files) {
+        if (f.dateAdded > newestFile) newestFile = f.dateAdded;
+    }
+    std::string version = detail.modVersion.empty() ? std::string("?") : format::cleanVersion(detail.modVersion);
+    return "[!] " + brls::getStr("page/storeModDetail/filesBehindUpdate", version, format::timeAgo(detail.latestUpdateTime),
+                                 newestFile.empty() ? std::string("?") : format::timeAgo(newestFile));
+}
+
 void StoreModDetail::setHeader() {
     TitleState titleState;
     titleState.iconTextureKey = m_gameIconKey;
@@ -706,7 +717,9 @@ void StoreModDetail::updateDetail() {
     else if (detail.gameVersion == "0") m_tagGameVersion->setText(brls::getStr("page/storeModDetail/gameVersionUniversal"));
     else m_tagGameVersion->setText(brls::getStr("page/storeModDetail/gameVersionFmt", format::cleanVersion(detail.gameVersion)));
 
-    m_descBody->setText(detail.description.empty() ? brls::getStr("page/storeModDetail/noDescription") : detail.description);
+    std::string desc = detail.description.empty() ? brls::getStr("page/storeModDetail/noDescription") : detail.description;
+    if (detail.filesBehindUpdate) desc = filesBehindUpdateNote(detail) + "\n\n" + desc;
+    m_descBody->setText(desc);
 
     updateScrollHintVisibility();
 }
@@ -828,6 +841,7 @@ void StoreModDetail::showDownloadConfirmDialog() {
             prompt += "\n" + brls::getStr("page/storeModDetail/compatLooseUiIcons");
         }
     }
+    if (detail.filesBehindUpdate) prompt += "\n\n" + filesBehindUpdateNote(detail);
 
     CustomDialog::show(prompt, {
         {brls::getStr("page/storeModDetail/cancel"), [] { CustomDialog::close(); }},
@@ -903,6 +917,10 @@ void StoreModDetail::startDownload(bool updateMode) {
 
     size_t fileIdx = std::min(m_manager.selectedFileIndex(), detail.files.size() - 1);
     api::mod::StoreFileInfo targetFile = detail.files[fileIdx];
+    appLog::info("StoreModDetail", "Downloading '" + detail.modName + "' file #" + std::to_string(fileIdx + 1) + "/" +
+                                       std::to_string(detail.files.size()) + ": " + targetFile.fileName +
+                                       (targetFile.fileId.empty() ? "" : " (id " + targetFile.fileId + ")") +
+                                       (m_userSelectedFile ? " [user pick]" : " [auto]"));
 
     // Cancel background screenshot & compatibility probes immediately to free workers, sockets, and Wi-Fi for the download
     m_bgStopSource.request_stop();
