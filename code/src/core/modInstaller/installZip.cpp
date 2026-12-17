@@ -42,24 +42,12 @@ struct ZipModFile {
     ZipFileAction action = ZipFileAction::Write;
 };
 
-bool endsWithIgnoreCasePchtxt(const std::string& p) {
-    if (p.size() < 7) return false;
-    static constexpr const char* kSuf = ".pchtxt";
-    size_t off = p.size() - 7;
-    for (size_t k = 0; k < 7; ++k) {
-        char c = p[off + k];
-        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-        if (c != kSuf[k]) return false;
-    }
-    return true;
-}
-
 std::vector<ZipModFile> buildModFileList(const std::vector<ZipEntry>& files, const std::string& tid) {
     std::vector<ZipModFile> modFiles;
     for (const auto& entry : files) {
         if (utils::hasDotPathSegment(entry.path)) continue;
 
-        if (endsWithIgnoreCasePchtxt(entry.path)) {
+        if (utils::isPatchSourceFile(entry.path)) {
             modFiles.push_back({&entry, {}});
         } else {
             std::string target = utils::buildTargetPath(entry.path, tid);
@@ -209,6 +197,7 @@ InstallResult installFromZip(const ModInfo& mod, const GameInfo& game, ModGameTy
                 result.errorMsg = brls::getStr("other/installer/modConflict");
             }
             result.conflictCount++;
+            if (utils::isCoreTablePath(modFiles[i].targetPath)) result.coreTableConflictCount++;
         } else if (policy == ConflictPolicy::SkipExisting) {
             modFiles[i].action = ZipFileAction::SkipConflict;
             ++copiedFiles;
@@ -309,7 +298,7 @@ InstallResult installFromZip(const ModInfo& mod, const GameInfo& game, ModGameTy
                 }
                 appLog::info("Installer", "Merged cheat: " + modFiles[i].targetPath + " (" + std::to_string(payload.size()) + " B)");
             } else {
-                appLog::info("Installer", "Merged RSTB: " + modFiles[i].targetPath + " (" + std::to_string(payload.size()) + " B Yaz0)");
+                appLog::info("Installer", "Merged RSTB: " + modFiles[i].targetPath + " (" + std::to_string(payload.size()) + " B)");
             }
             ++copiedFiles;
             if (progressCb) progressCb({false, copiedFiles, totalFiles, fileName, 0, 0});
@@ -329,7 +318,9 @@ InstallResult installFromZip(const ModInfo& mod, const GameInfo& game, ModGameTy
                 break;
             }
 
-            auto pchtxt = utils::writePchtxt(buf.io, pchtxtSize, mod.dirName, gameDirName, sessionIpsPaths);
+            auto pchtxt = utils::isExefsBuildIdIps(modFiles[i].entry->path)
+                              ? utils::writeIpsPatch(buf.io, pchtxtSize, fileName, mod.dirName, gameDirName, sessionIpsPaths)
+                              : utils::writePchtxt(buf.io, pchtxtSize, mod.dirName, gameDirName, sessionIpsPaths);
             for (const auto& p : pchtxt.newIpsPaths) writtenFiles.push_back(p);
             if (!pchtxt.ipsDir.empty() &&
                 std::find(targetDirs.begin(), targetDirs.end(), pchtxt.ipsDir) == targetDirs.end()) {
@@ -515,9 +506,14 @@ UninstallResult uninstallZip(const ModInfo& mod, const GameInfo& game, ModGameTy
         // Mirror the install-side filter: dot paths (macOS "._" forks, hidden files) were never installed
         if (utils::hasDotPathSegment(entry.path)) continue;
 
-        if (endsWithIgnoreCasePchtxt(entry.path)) {
+        if (utils::isPatchSourceFile(entry.path)) {
             if (progressCb) progressCb({false, i + 1, totalFiles, fileName, 0, 0});
             utils::removePchtxt(mod.dirName, gameDirName);
+            // Builds before v1.2.2 copied emulator-layout IPS into contents/<TID>/exefs, where it was never applied
+            if (utils::isExefsBuildIdIps(entry.path)) {
+                std::string legacy = utils::buildTargetPath(entry.path, tid);
+                if (!legacy.empty() && fs::fileExists(legacy)) fs::deleteFile(legacy);
+            }
             continue;
         }
 

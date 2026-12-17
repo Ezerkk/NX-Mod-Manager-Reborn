@@ -9,6 +9,7 @@
 #include <cstring>
 #include <unordered_map>
 #include <utility>
+#include <zstd.h>
 
 namespace ModInstaller::rstb {
 
@@ -278,17 +279,183 @@ bool endsWithIgnoreCase(const std::string& str, const char* suffix) {
     return true;
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Tears of the Kingdom RESTBL (System/Resource/ResourceSizeTable.Product.<ver>[.Nin_NX_NVN].rsizetable.zs)
+// Layout (LE): "RESTBL" u32 version(=1) u32 nameFieldSize u32 hashCount u32 collisionCount,
+// hashCount x {u32 crc32(path), u32 size} sorted by crc, collisionCount x {char[nameFieldSize] path, u32 size} sorted
+// by path. Plain zstd (no dictionary), unlike most TotK .zs files, so it can be merged on console.
+// ---------------------------------------------------------------------------------------------------------------
+constexpr size_t MAX_RESTBL_BYTES = 32 * 1024 * 1024;
+constexpr size_t RESTBL_HEADER_BYTES = 22;
+
+bool isZstdFrame(const std::vector<uint8_t>& data) {
+    return data.size() >= 4 && data[0] == 0x28 && data[1] == 0xB5 && data[2] == 0x2F && data[3] == 0xFD;
+}
+
+bool decompressZstd(const std::vector<uint8_t>& src, std::vector<uint8_t>& dst) {
+    unsigned long long known = ZSTD_getFrameContentSize(src.data(), src.size());
+    if (known == ZSTD_CONTENTSIZE_ERROR) return false;
+    if (known != ZSTD_CONTENTSIZE_UNKNOWN) {
+        if (known > MAX_RESTBL_BYTES) return false;
+        dst.resize(static_cast<size_t>(known));
+        size_t got = ZSTD_decompress(dst.data(), dst.size(), src.data(), src.size());
+        if (ZSTD_isError(got) || got != dst.size()) return false;
+        return true;
+    }
+
+    // Size not stored in the frame header: stream it with a hard cap
+    ZSTD_DStream* ds = ZSTD_createDStream();
+    if (!ds) return false;
+    ZSTD_initDStream(ds);
+    dst.clear();
+    std::vector<uint8_t> chunk(ZSTD_DStreamOutSize());
+    ZSTD_inBuffer in{src.data(), src.size(), 0};
+    bool ok = true;
+    size_t ret = 1;
+    while (in.pos < in.size && ret != 0) {
+        ZSTD_outBuffer out{chunk.data(), chunk.size(), 0};
+        ret = ZSTD_decompressStream(ds, &out, &in);
+        if (ZSTD_isError(ret) || dst.size() + out.pos > MAX_RESTBL_BYTES) {
+            ok = false;
+            break;
+        }
+        dst.insert(dst.end(), chunk.begin(), chunk.begin() + static_cast<ptrdiff_t>(out.pos));
+    }
+    ZSTD_freeDStream(ds);
+    return ok && ret == 0;
+}
+
+struct ParsedRestbl {
+    uint32_t version = 0;
+    uint32_t nameFieldSize = 0;
+    std::vector<std::pair<uint32_t, uint32_t>> hashEntries;
+    std::vector<std::pair<std::string, uint32_t>> nameEntries;
+};
+
+bool parseRestbl(const std::vector<uint8_t>& raw, ParsedRestbl& out) {
+    if (raw.size() < RESTBL_HEADER_BYTES || std::memcmp(raw.data(), "RESTBL", 6) != 0) return false;
+    out.version = readLE32(raw.data() + 6);
+    out.nameFieldSize = readLE32(raw.data() + 10);
+    uint32_t hashCount = readLE32(raw.data() + 14);
+    uint32_t nameCount = readLE32(raw.data() + 18);
+    if (out.version != 1 || out.nameFieldSize == 0 || out.nameFieldSize > 1024) return false;
+
+    uint64_t need = RESTBL_HEADER_BYTES + static_cast<uint64_t>(hashCount) * 8 +
+                    static_cast<uint64_t>(nameCount) * (out.nameFieldSize + 4);
+    if (need > raw.size()) return false;
+
+    const uint8_t* p = raw.data() + RESTBL_HEADER_BYTES;
+    out.hashEntries.reserve(hashCount);
+    for (uint32_t i = 0; i < hashCount; ++i, p += 8) out.hashEntries.emplace_back(readLE32(p), readLE32(p + 4));
+    out.nameEntries.reserve(nameCount);
+    for (uint32_t i = 0; i < nameCount; ++i, p += out.nameFieldSize + 4) {
+        const char* name = reinterpret_cast<const char*>(p);
+        out.nameEntries.emplace_back(std::string(name, strnlen(name, out.nameFieldSize)), readLE32(p + out.nameFieldSize));
+    }
+    return true;
+}
+
+template <typename Key>
+void mergeMax(std::unordered_map<Key, uint32_t>& map, const std::vector<std::pair<Key, uint32_t>>& entries) {
+    for (const auto& [key, size] : entries) {
+        auto it = map.find(key);
+        if (it == map.end()) map.emplace(key, size);
+        else if (size > it->second) it->second = size;
+    }
+}
+
+/** @brief Union of two TotK RESTBLs keeping the larger size per entry; re-compressed with zstd */
+bool mergeRestbl(const std::vector<uint8_t>& existingData, const std::vector<uint8_t>& incomingData, std::vector<uint8_t>& outMerged) {
+    std::vector<uint8_t> rawA;
+    std::vector<uint8_t> rawB;
+    if (isZstdFrame(existingData)) {
+        if (!decompressZstd(existingData, rawA)) return false;
+    } else {
+        rawA = existingData;
+    }
+    if (isZstdFrame(incomingData)) {
+        if (!decompressZstd(incomingData, rawB)) return false;
+    } else {
+        rawB = incomingData;
+    }
+
+    ParsedRestbl a;
+    ParsedRestbl b;
+    if (!parseRestbl(rawA, a) || !parseRestbl(rawB, b)) return false;
+    if (a.nameFieldSize != b.nameFieldSize) return false;
+
+    std::unordered_map<uint32_t, uint32_t> hashMap;
+    hashMap.reserve(a.hashEntries.size() + 1024);
+    mergeMax(hashMap, a.hashEntries);
+    mergeMax(hashMap, b.hashEntries);
+    std::unordered_map<std::string, uint32_t> nameMap;
+    mergeMax(nameMap, a.nameEntries);
+    mergeMax(nameMap, b.nameEntries);
+
+    std::vector<std::pair<uint32_t, uint32_t>> hashes(hashMap.begin(), hashMap.end());
+    std::sort(hashes.begin(), hashes.end()); // the game binary-searches by crc
+    std::vector<std::pair<std::string, uint32_t>> names(nameMap.begin(), nameMap.end());
+    std::sort(names.begin(), names.end());
+
+    std::vector<uint8_t> raw;
+    raw.reserve(RESTBL_HEADER_BYTES + hashes.size() * 8 + names.size() * (a.nameFieldSize + 4));
+    raw.insert(raw.end(), {'R', 'E', 'S', 'T', 'B', 'L'});
+    appendU32(raw, a.version, false);
+    appendU32(raw, a.nameFieldSize, false);
+    appendU32(raw, static_cast<uint32_t>(hashes.size()), false);
+    appendU32(raw, static_cast<uint32_t>(names.size()), false);
+    for (const auto& [crc, size] : hashes) {
+        appendU32(raw, crc, false);
+        appendU32(raw, size, false);
+    }
+    for (const auto& [name, size] : names) {
+        size_t copyLen = std::min<size_t>(name.size(), a.nameFieldSize - 1);
+        raw.insert(raw.end(), name.begin(), name.begin() + static_cast<ptrdiff_t>(copyLen));
+        raw.insert(raw.end(), a.nameFieldSize - copyLen, 0);
+        appendU32(raw, size, false);
+    }
+    if (raw.size() > MAX_RESTBL_BYTES) return false;
+
+    bool wantZstd = isZstdFrame(existingData) || isZstdFrame(incomingData);
+    if (!wantZstd) {
+        outMerged = std::move(raw);
+        return true;
+    }
+    outMerged.resize(ZSTD_compressBound(raw.size()));
+    size_t written = ZSTD_compress(outMerged.data(), outMerged.size(), raw.data(), raw.size(), 6);
+    if (ZSTD_isError(written)) return false;
+    outMerged.resize(written);
+    return true;
+}
+
 } // namespace
 
 bool isRstbPath(const std::string& targetPath) {
-    return endsWithIgnoreCase(targetPath, "/resourcesizetable.product.srsizetable") ||
-           endsWithIgnoreCase(targetPath, "/resourcesizetable.product.rsizetable");
+    if (endsWithIgnoreCase(targetPath, "/resourcesizetable.product.srsizetable") ||
+        endsWithIgnoreCase(targetPath, "/resourcesizetable.product.rsizetable")) {
+        return true; // Breath of the Wild
+    }
+    // Tears of the Kingdom: .../ResourceSizeTable.Product.<ver>[.Nin_NX_NVN].rsizetable.zs
+    size_t slash = targetPath.rfind('/');
+    std::string name = targetPath.substr(slash == std::string::npos ? 0 : slash + 1);
+    std::string low;
+    low.reserve(name.size());
+    for (char c : name) low.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    return low.rfind("resourcesizetable.product.", 0) == 0 && endsWithIgnoreCase(low, ".rsizetable.zs");
 }
 
 bool mergeBytes(const std::vector<uint8_t>& existingData,
                 const std::vector<uint8_t>& incomingData,
                 std::vector<uint8_t>& outMerged) {
     if (existingData.empty() || incomingData.empty()) return false;
+
+    // TotK RESTBL (zstd or raw "RESTBL")
+    auto looksRestbl = [](const std::vector<uint8_t>& d) {
+        return isZstdFrame(d) || (d.size() >= 6 && std::memcmp(d.data(), "RESTBL", 6) == 0);
+    };
+    if (looksRestbl(existingData) || looksRestbl(incomingData)) {
+        return mergeRestbl(existingData, incomingData, outMerged);
+    }
 
     bool wantYaz0 = isYaz0(existingData) || isYaz0(incomingData);
     uint32_t yaz0Align = 0;

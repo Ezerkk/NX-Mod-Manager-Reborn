@@ -232,6 +232,8 @@ void ModList::startModInstallTask(int index, ModInstaller::ConflictPolicy policy
         bool success = false;
         std::string errorMsg, errorFile, conflictMod, codeModWarning;
         int conflictCount = 0;
+        int coreTableConflicts = 0;
+        bool runtimeMerge = false;
         int mergedCount = 0;
         int skippedCount = 0;
         int overwrittenCount = 0;
@@ -247,6 +249,8 @@ void ModList::startModInstallTask(int index, ModInstaller::ConflictPolicy policy
             skippedCount     = result.skippedCount;
             overwrittenCount = result.overwrittenCount;
             codeModWarning   = std::move(result.codeModWarning);
+            coreTableConflicts = result.coreTableConflictCount;
+            runtimeMerge     = result.hasRuntimeMergeData;
         } else {
             auto result = m_modManager.uninstallMod(index, progressCb);
             success     = result.success;
@@ -258,7 +262,7 @@ void ModList::startModInstallTask(int index, ModInstaller::ConflictPolicy policy
         std::string elapsed = format::elapsed(elapsedMs);
 
         bool cancelled = token.stop_requested();
-        brls::sync([this, index, installing, policy, success, cancelled, errorMsg = std::move(errorMsg), errorFile = std::move(errorFile), conflictMod = std::move(conflictMod), codeModWarning = std::move(codeModWarning), conflictCount, mergedCount, skippedCount, overwrittenCount, elapsed, pageToken] {
+        brls::sync([this, index, installing, policy, success, cancelled, errorMsg = std::move(errorMsg), errorFile = std::move(errorFile), conflictMod = std::move(conflictMod), codeModWarning = std::move(codeModWarning), conflictCount, coreTableConflicts, runtimeMerge, mergedCount, skippedCount, overwrittenCount, elapsed, pageToken] {
             deviceControl::CpuBoost::disable();
             deviceControl::HomeButton::enable();
             if (pageToken.stop_requested()) return;
@@ -285,6 +289,10 @@ void ModList::startModInstallTask(int index, ModInstaller::ConflictPolicy policy
             if (installing && !cancelled && conflictCount > 0 && policy == ModInstaller::ConflictPolicy::Ask) {
                 std::string owner = conflictMod.empty() ? brls::getStr("other/installer/unknownMod") : conflictMod;
                 std::string msg = brls::getStr("page/modList/installConflictChoice", std::to_string(conflictCount), owner, errorFile);
+                if (coreTableConflicts > 0) {
+                    msg += "\n\n" + brls::getStr("page/modList/installCoreTableNote", std::to_string(coreTableConflicts));
+                    msg += "\n" + brls::getStr(runtimeMerge ? "page/modList/installRuntimeMergeHint" : "page/modList/installPcMergeHint");
+                }
                 CustomDialog::show(msg, {
                     {brls::getStr("page/modList/cancel"), [] { CustomDialog::close(); }},
                     {brls::getStr("page/modList/conflictKeepExisting"), [this, index] {

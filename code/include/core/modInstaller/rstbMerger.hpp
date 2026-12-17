@@ -5,6 +5,9 @@
  * with Yaz0 decompression/compression, zero C++ exceptions, and strict bounds validation.
  * Merging takes max(existingSize, incomingSize) for every CRC32 and Name entry so multiple
  * BotW mods (skins, actors, dubbing/subtitles, Navi, etc.) can coexist without RSTB crashes.
+ *
+ * Also merges Tears of the Kingdom RESTBL tables (ResourceSizeTable.Product.<ver>.rsizetable.zs,
+ * plain zstd) the same way: union of both tables, larger size wins, hash/name tables kept sorted.
  */
 
 #pragma once
@@ -15,7 +18,7 @@
 
 namespace ModInstaller::rstb {
 
-/** @brief Returns true if targetPath points to a BotW ResourceSizeTable file */
+/** @brief Returns true if targetPath points to a BotW RSTB or TotK RESTBL resource size table */
 bool isRstbPath(const std::string& targetPath);
 
 /**

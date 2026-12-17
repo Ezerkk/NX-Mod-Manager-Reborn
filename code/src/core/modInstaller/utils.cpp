@@ -8,6 +8,9 @@
 #include "utils/zipReader.hpp"
 #include "utils/crc32.hpp"
 #include "utils/pchtxtConverter.hpp"
+#include "utils/appLog.hpp"
+#include <cctype>
+#include <cstring>
 #include "utils/format.hpp"
 #include <algorithm>
 #include <borealis/core/i18n.hpp>
@@ -189,6 +192,111 @@ PchtxtWriteResult writePchtxt(const void* data, size_t len, const std::string& m
         }
     }
 
+    r.success = true;
+    return r;
+}
+
+bool isExefsBuildIdIps(const std::string& relPath) {
+    std::string p = relPath;
+    std::replace(p.begin(), p.end(), '\\', '/');
+    size_t slash = p.rfind('/');
+    if (slash == std::string::npos) return false;
+    std::string name = p.substr(slash + 1);
+    if (name.size() < 4 + 16 || name.size() > 4 + 64) return false;
+    std::string ext = name.substr(name.size() - 4);
+    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (ext != ".ips") return false;
+    for (size_t i = 0; i + 4 < name.size(); ++i) {
+        if (!std::isxdigit(static_cast<unsigned char>(name[i]))) return false;
+    }
+    size_t parentStart = (slash == 0) ? 0 : p.rfind('/', slash - 1);
+    parentStart = (parentStart == std::string::npos) ? 0 : parentStart + 1;
+    std::string parent = p.substr(parentStart, slash - parentStart);
+    for (char& c : parent) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return parent == "exefs";
+}
+
+bool isCoreTablePath(const std::string& targetPath) {
+    std::string p = targetPath;
+    for (char& c : p) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    static constexpr const char* kTables[] = {
+        // Tears of the Kingdom
+        "/romfs/rsdb/", "/romfs/mals/", "/romfs/gamedata/gamedatalist.", "/romfs/slink2/", "/romfs/sound/resourcelistpack/",
+        // Breath of the Wild
+        "/romfs/actor/actorinfo.product.sbyml", "/romfs/pack/bootup.pack", "/romfs/pack/bootup_",
+    };
+    for (const char* t : kTables) {
+        if (p.find(t) != std::string::npos) return true;
+    }
+    return false;
+}
+
+bool isPatchSourceFile(const std::string& relPath) {
+    if (relPath.size() >= 7) {
+        std::string ext = relPath.substr(relPath.size() - 7);
+        for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (ext == ".pchtxt") return true;
+    }
+    return isExefsBuildIdIps(relPath);
+}
+
+namespace {
+
+/** @brief Concatenates two classic IPS ("PATCH" ... "EOF") patches; false if either is malformed or truncated-EOF */
+bool mergeClassicIps(const std::vector<uint8_t>& base, const std::vector<uint8_t>& extra, std::vector<uint8_t>& out) {
+    auto valid = [](const std::vector<uint8_t>& d) {
+        return d.size() >= 8 && std::memcmp(d.data(), "PATCH", 5) == 0 && std::memcmp(d.data() + d.size() - 3, "EOF", 3) == 0;
+    };
+    if (!valid(base) || !valid(extra)) return false;
+    out.assign(base.begin(), base.end() - 3);
+    out.insert(out.end(), extra.begin() + 5, extra.end());
+    return true;
+}
+
+} // namespace
+
+PchtxtWriteResult writeIpsPatch(const void* data, size_t len, const std::string& fileName, const std::string& modDirName, const std::string& gameDirName, std::vector<std::string>& sessionIpsPaths) {
+    PchtxtWriteResult r;
+    const auto* bytes = static_cast<const uint8_t*>(data);
+    bool isIps32 = len >= 9 && std::memcmp(bytes, "IPS32", 5) == 0;
+    bool isIps = len >= 8 && std::memcmp(bytes, "PATCH", 5) == 0;
+    if (!isIps32 && !isIps) {
+        r.errorMsg = brls::getStr("other/installer/pchtxtConvertFailed", "invalid IPS header: " + fileName);
+        return r;
+    }
+
+    r.ipsDir = atmospherePath + "/exefs_patches/" + modDirName + "_" + gameDirName;
+    if (!fs::ensureDir(r.ipsDir)) {
+        r.errorMsg = brls::getStr("other/installer/pchtxtCreateDirFailed");
+        return r;
+    }
+
+    std::string stem = fileName.substr(0, fileName.size() - 4);
+    for (char& c : stem) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    std::string ipsPath = r.ipsDir + "/" + stem + ".ips";
+    r.ipsPath = ipsPath;
+
+    std::vector<uint8_t> incoming(bytes, bytes + len);
+    const std::vector<uint8_t>* payload = &incoming;
+    std::vector<uint8_t> merged;
+    bool alreadyWritten = std::find(sessionIpsPaths.begin(), sessionIpsPaths.end(), ipsPath) != sessionIpsPaths.end();
+    if (alreadyWritten) {
+        auto existing = fs::readFile(ipsPath);
+        bool ok = isIps32 ? PchtxtConverter::mergeIps32(existing, incoming, merged) : mergeClassicIps(existing, incoming, merged);
+        if (ok) payload = &merged;
+        else appLog::warn("Installer", "Could not merge two patches for build " + stem + "; the last one wins");
+    }
+
+    uint32_t rc = fs::writeFile(ipsPath, payload->data(), payload->size());
+    if (!alreadyWritten) {
+        sessionIpsPaths.push_back(ipsPath);
+        r.newIpsPaths.push_back(ipsPath);
+    }
+    if (rc != 0) {
+        r.errorMsg = brls::getStr("other/installer/writeIpsFailed", format::resultHex(rc));
+        return r;
+    }
+    appLog::info("Installer", "Installed exefs patch " + fileName + " -> " + ipsPath);
     r.success = true;
     return r;
 }

@@ -110,7 +110,7 @@ DirScanResult scanDirMod(const std::string& modPath, const std::string& tid, boo
                     }
                     return true;
                 };
-                if (endsWithPchtxt(relPath)) {
+                if (endsWithPchtxt(relPath) || utils::isExefsBuildIdIps(relPath)) {
                     result.files.push_back({std::move(fullPath), {}, e.fileSize});
                     int totalFiles = static_cast<int>(result.files.size());
                     if (progressCb && (totalFiles % 1000 == 0)) progressCb({false, 0, totalFiles, brls::getStr("other/installer/scanningFiles"), 0, 0});
@@ -288,6 +288,7 @@ InstallResult installFromDir(const ModInfo& mod, const GameInfo& game, ModGameTy
                 result.errorMsg = brls::getStr("other/installer/modConflict");
             }
             result.conflictCount++;
+            if (utils::isCoreTablePath(file.targetPath)) result.coreTableConflictCount++;
         } else if (policy == ConflictPolicy::SkipExisting) {
             file.action = FileAction::SkipConflict;
             ++copiedFiles;
@@ -426,7 +427,7 @@ InstallResult installFromDir(const ModInfo& mod, const GameInfo& game, ModGameTy
                 }
                 appLog::info("Installer", "Merged cheat: " + file.targetPath + " (" + std::to_string(payload.size()) + " B)");
             } else {
-                appLog::info("Installer", "Merged RSTB: " + file.targetPath + " (" + std::to_string(payload.size()) + " B Yaz0)");
+                appLog::info("Installer", "Merged RSTB: " + file.targetPath + " (" + std::to_string(payload.size()) + " B)");
             }
             ++copiedFiles;
             if (progressCb) progressCb({false, copiedFiles, totalFiles, fileName, 0, 0});
@@ -449,7 +450,9 @@ InstallResult installFromDir(const ModInfo& mod, const GameInfo& game, ModGameTy
                 break;
             }
 
-            auto pchtxt = utils::writePchtxt(buf.io, bytesRead, mod.dirName, gameDirName, sessionIpsPaths);
+            auto pchtxt = utils::isExefsBuildIdIps(file.sourcePath)
+                              ? utils::writeIpsPatch(buf.io, bytesRead, fileName, mod.dirName, gameDirName, sessionIpsPaths)
+                              : utils::writePchtxt(buf.io, bytesRead, mod.dirName, gameDirName, sessionIpsPaths);
             for (const auto& p : pchtxt.newIpsPaths) writtenFiles.push_back(p);
             if (!pchtxt.ipsDir.empty() &&
                 std::find(scan.dirs.begin(), scan.dirs.end(), pchtxt.ipsDir) == scan.dirs.end()) {
@@ -630,6 +633,11 @@ UninstallResult uninstallDir(const ModInfo& mod, const GameInfo& game, ModGameTy
         if (file.targetPath.empty()) {
             if (progressCb) progressCb({false, i + 1, totalFiles, fileName, 0, 0});
             utils::removePchtxt(mod.dirName, gameDirName);
+            // Builds before v1.2.2 copied emulator-layout IPS into contents/<TID>/exefs, where it was never applied
+            if (file.sourcePath.size() > mod.path.size() && utils::isExefsBuildIdIps(file.sourcePath)) {
+                std::string legacy = utils::buildTargetPath(file.sourcePath.substr(mod.path.size() + 1), tid);
+                if (!legacy.empty() && fs::fileExists(legacy)) fs::deleteFile(legacy);
+            }
             continue;
         }
 

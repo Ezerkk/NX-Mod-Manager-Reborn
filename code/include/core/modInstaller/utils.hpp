@@ -167,6 +167,29 @@ struct PchtxtWriteResult {
 PchtxtWriteResult writePchtxt(const void* data, size_t len, const std::string& modDirName, const std::string& gameDirName, std::vector<std::string>& sessionIpsPaths);
 
 /**
+ * @brief True for an emulator-layout exefs patch: ".../exefs/<BUILDID>.ips" (16-64 hex chars). Atmosphere ignores
+ *        IPS files inside contents/<TID>/exefs, it only applies them from /atmosphere/exefs_patches/<set>/.
+ */
+bool isExefsBuildIdIps(const std::string& relPath);
+
+/**
+ * @brief True for whole-game data tables that every content mod edits (TotK RSDB, Mals, GameDataList, SLink2, sound
+ *        resource list; BotW ActorInfo, Bootup packs). Replacing one drops the other mod's entries, which usually
+ *        crashes or hangs the game, and they cannot be merged on console (dictionary-compressed / packed formats).
+ */
+bool isCoreTablePath(const std::string& targetPath);
+
+/** @brief True for files handled as exefs patches instead of plain copies (.pchtxt and exefs build-id IPS) */
+bool isPatchSourceFile(const std::string& relPath);
+
+/**
+ * @brief Writes an emulator-layout exefs IPS into the mod's exefs_patches set (same folder as converted pchtxt).
+ *        Two patches for the same build id in one install are merged (IPS + IPS or IPS32 + IPS32).
+ * @param fileName source file name, e.g. "277178B7DBA1B6D4949A84778D4ABC58B31B34F5.ips"
+ */
+PchtxtWriteResult writeIpsPatch(const void* data, size_t len, const std::string& fileName, const std::string& modDirName, const std::string& gameDirName, std::vector<std::string>& sessionIpsPaths);
+
+/**
  * @brief 删除 pchtxt 对应的 IPS 补丁目录
  * @param modDirName 模组目录名
  * @param gameDirName 游戏目录名（用于构建唯一 ips 目录）

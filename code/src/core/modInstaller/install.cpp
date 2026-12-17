@@ -23,28 +23,37 @@ std::string lowerCopy(std::string s) {
     return s;
 }
 
-/** @brief Adds the file name when the path's parent folder is "exefs" (code module, main.npdm, ...) */
-void addIfExefsFile(const std::string& relPath, std::set<std::string>& out) {
+struct ModLayoutInfo {
+    std::set<std::string> exefsNames; // lower-case file names directly under an exefs/ folder
+    bool hasMergeData = false;        // a "merge" folder holding *.add / manifest.byml (runtime table merger data)
+};
+
+void inspectRelPath(const std::string& relPath, ModLayoutInfo& info) {
     std::string low = lowerCopy(relPath);
     std::replace(low.begin(), low.end(), '\\', '/');
     size_t lastSlash = low.rfind('/');
     if (lastSlash == std::string::npos || lastSlash + 1 >= low.size()) return;
     size_t parentStart = low.rfind('/', lastSlash - 1);
     parentStart = (parentStart == std::string::npos) ? 0 : parentStart + 1;
-    if (low.compare(parentStart, lastSlash - parentStart, "exefs") != 0) return;
-    out.insert(low.substr(lastSlash + 1));
+    std::string parent = low.substr(parentStart, lastSlash - parentStart);
+    std::string name = low.substr(lastSlash + 1);
+    if (parent == "exefs") info.exefsNames.insert(name);
+    if (!info.hasMergeData && low.find("/merge/") != std::string::npos &&
+        ((name.size() > 4 && name.compare(name.size() - 4, 4, ".add") == 0) || name == "manifest.byml")) {
+        info.hasMergeData = true;
+    }
 }
 
-/** @brief Lists the exefs/ file names (lower-case) shipped by a mod, zip or folder */
-std::set<std::string> collectModExefsNames(const ModInfo& mod) {
-    std::set<std::string> names;
+/** @brief Lists what matters about a mod's layout (zip or folder) without installing it */
+ModLayoutInfo inspectModLayout(const ModInfo& mod) {
+    ModLayoutInfo info;
     if (mod.isZip) {
         std::string zipPath = utils::getZipModFilePath(mod.path);
-        if (zipPath.empty()) return names;
+        if (zipPath.empty()) return info;
         ZipReader zip(zipPath);
-        if (!zip.isOpen()) return names;
-        for (const auto& entry : zip.files()) addIfExefsFile(entry.path, names);
-        return names;
+        if (!zip.isOpen()) return info;
+        for (const auto& entry : zip.files()) inspectRelPath(entry.path, info);
+        return info;
     }
 
     struct Pending { std::string path; int depth; };
@@ -59,12 +68,12 @@ std::set<std::string> collectModExefsNames(const ModInfo& mod) {
             for (const auto& e : batch) {
                 if (e.name.empty() || e.name[0] == '.') continue;
                 std::string full = cur.path + "/" + e.name;
-                if (e.isFile) addIfExefsFile(full, names);
-                else if (cur.depth < 8) stack.push_back({full, cur.depth + 1});
+                if (e.isFile) inspectRelPath(full, info);
+                else if (cur.depth < 10) stack.push_back({full, cur.depth + 1});
             }
         }
     }
-    return names;
+    return info;
 }
 
 /**
@@ -72,8 +81,8 @@ std::set<std::string> collectModExefsNames(const ModInfo& mod) {
  *        game code is a classic cause of "the game does not start anymore", and bundles (e.g. an all-in-one pack
  *        that already contains another mod) make it likely. Report the other code modules present on the SD.
  */
-std::string detectOtherCodeMods(const ModInfo& mod, const GameInfo& game, const std::vector<ModInfo>& allMods) {
-    std::set<std::string> own = collectModExefsNames(mod);
+std::string detectOtherCodeMods(const ModLayoutInfo& layout, const GameInfo& game, const std::vector<ModInfo>& allMods) {
+    const std::set<std::string>& own = layout.exefsNames;
     bool shipsCode = std::any_of(own.begin(), own.end(), [](const std::string& n) { return n.rfind("subsdk", 0) == 0; });
     if (!shipsCode) return {};
 
@@ -98,8 +107,11 @@ InstallResult install(const ModInfo& mod, const GameInfo& game, ModGameType modG
 
     InstallResult result = mod.isZip ? installFromZip(mod, game, modGameType, allMods, progressCb, token, policy)
                                      : installFromDir(mod, game, modGameType, allMods, progressCb, token, policy);
+    if (!result.success && result.coreTableConflictCount > 0) {
+        result.hasRuntimeMergeData = inspectModLayout(mod).hasMergeData;
+    }
     if (result.success && modGameType == ModGameType::Normal && game.appId != 0) {
-        result.codeModWarning = detectOtherCodeMods(mod, game, allMods);
+        result.codeModWarning = detectOtherCodeMods(inspectModLayout(mod), game, allMods);
         if (!result.codeModWarning.empty()) {
             appLog::warn("Installer", "'" + mod.displayName + "' adds a code module while other code mods are active: " + result.codeModWarning);
         }
