@@ -150,7 +150,36 @@ void rollback(const std::vector<std::string>& createdFiles, const std::vector<st
     }
 }
 
-PchtxtWriteResult writePchtxt(const void* data, size_t len, const std::string& modDirName, const std::string& gameDirName, std::vector<std::string>& sessionIpsPaths) {
+std::string ipsBuildIdFromPath(const std::string& path) {
+    size_t slash = path.find_last_of("/\\");
+    std::string name = path.substr(slash == std::string::npos ? 0 : slash + 1);
+    if (name.size() < 4 + 16 || name.size() > 4 + 64) return {};
+    std::string ext = name.substr(name.size() - 4);
+    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (ext != ".ips") return {};
+    std::string stem = name.substr(0, name.size() - 4);
+    for (char& c : stem) {
+        if (!std::isxdigit(static_cast<unsigned char>(c))) return {};
+        c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    }
+    return stem;
+}
+
+bool buildIdsMatch(const std::string& a, const std::string& b) {
+    size_t n = std::min(a.size(), b.size());
+    if (n < 16) return false;
+    for (size_t i = 0; i < n; ++i) {
+        if (std::toupper(static_cast<unsigned char>(a[i])) != std::toupper(static_cast<unsigned char>(b[i]))) return false;
+    }
+    return true;
+}
+
+bool containsBuildId(const std::vector<std::string>& ids, const std::string& buildId) {
+    return std::any_of(ids.begin(), ids.end(), [&](const std::string& id) { return buildIdsMatch(id, buildId); });
+}
+
+PchtxtWriteResult writePchtxt(const void* data, size_t len, const std::string& modDirName, const std::string& gameDirName, std::vector<std::string>& sessionIpsPaths,
+                              const std::vector<std::string>* skipBuildIds) {
     PchtxtWriteResult r;
 
     auto ips = PchtxtConverter::convert(data, len);
@@ -160,13 +189,27 @@ PchtxtWriteResult writePchtxt(const void* data, size_t len, const std::string& m
     }
     r.skippedLines = ips.skippedLines;
 
+    std::vector<const PchtxtConverter::Module*> modules;
+    for (const auto& module : ips.modules) {
+        if (skipBuildIds && containsBuildId(*skipBuildIds, module.nsobid)) {
+            appLog::info("Installer", "pchtxt build " + module.nsobid + " skipped: the mod already ships an Atmosphere IPS for it");
+            continue;
+        }
+        modules.push_back(&module);
+    }
+    if (modules.empty()) {
+        r.success = true;
+        return r;
+    }
+
     r.ipsDir = atmospherePath + "/exefs_patches/" + modDirName + "_" + gameDirName;
     if (!fs::ensureDir(r.ipsDir)) {
         r.errorMsg = brls::getStr("other/installer/pchtxtCreateDirFailed");
         return r;
     }
 
-    for (const auto& module : ips.modules) {
+    for (const auto* modulePtr : modules) {
+        const auto& module = *modulePtr;
         std::string ipsPath = r.ipsDir + "/" + module.nsobid + ".ips";
         if (r.ipsPath.empty()) r.ipsPath = ipsPath;
 

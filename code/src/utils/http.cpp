@@ -10,6 +10,7 @@
 #include <condition_variable>
 #include <cstdlib>
 #include <curl/curl.h>
+#include <mbedtls/ssl.h>
 #include <mutex>
 #include <string>
 #include <switch.h>
@@ -322,6 +323,26 @@ static int progressCallback(void* userdata, curl_off_t dltotal, curl_off_t dlnow
     return 0;
 }
 
+// ── TLS RNG thread safety ────────────────────────────────────────────────────
+// devkitPro's curl 8.x (mbedTLS 3.6 backend) seeds ONE global CTR_DRBG with prediction resistance and hands it to
+// every TLS connection, while mbedTLS is built without MBEDTLS_THREADING_C. Two handshakes on different threads
+// (e.g. several screenshots loading in parallel) reseed it concurrently and corrupt its SHA-512 entropy accumulator:
+// Data Abort inside mbedtls_sha512_update <- mbedtls_entropy_func <- mbedtls_ssl_write_client_hello.
+// Fix: give each connection a mutex-guarded RNG backed by the kernel CSPRNG (libnx randomGet), and cap TLS at 1.2 so
+// key exchange uses that RNG instead of PSA's global (equally unlocked) DRBG that TLS 1.3 key shares go through.
+static std::mutex g_tlsRngMutex;
+
+static int threadSafeTlsRandom(void* /*ctx*/, unsigned char* out, size_t len) {
+    std::lock_guard lock(g_tlsRngMutex);
+    randomGet(out, len);
+    return 0;
+}
+
+static CURLcode sslCtxCallback(CURL* /*curl*/, void* sslctx, void* /*userptr*/) {
+    mbedtls_ssl_conf_rng(static_cast<mbedtls_ssl_config*>(sslctx), threadSafeTlsRandom, nullptr);
+    return CURLE_OK;
+}
+
 /** @brief libcurl 取消回调：检测到 stop_token 取消即中断传输 */
 static int cancelCallback(void* userdata, curl_off_t /*dltotal*/, curl_off_t /*dlnow*/, curl_off_t /*ultotal*/, curl_off_t /*ulnow*/) {
     if (g_abortAll.load(std::memory_order_relaxed)) return 1;
@@ -343,6 +364,8 @@ static void setCommonOptions(CURL* curl, std::stop_token* token, bool isMemoryRe
     curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 10L);
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);                  // 跳过 SSL 证书验证
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);                  // 跳过主机名验证
+    curl_easy_setopt(curl, CURLOPT_SSL_CTX_FUNCTION, sslCtxCallback);     // thread-safe RNG per TLS connection
+    curl_easy_setopt(curl, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2 | CURL_SSLVERSION_MAX_TLSv1_2));
     if (isMemoryRequest) {
         curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 12L);
         curl_easy_setopt(curl, CURLOPT_TIMEOUT, 45L);

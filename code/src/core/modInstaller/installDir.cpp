@@ -334,6 +334,11 @@ InstallResult installFromDir(const ModInfo& mod, const GameInfo& game, ModGameTy
     bool cancelled = false;
     bool failed = false;
     std::vector<std::string> sessionIpsPaths;
+    // Build ids already covered by a ready-made Atmosphere IPS (see installZip): skip pchtxt copies of the same patch
+    std::vector<std::string> shippedIpsBuildIds;
+    for (const auto& f : scan.files) {
+        if (utils::isExefsBuildIdIps(f.sourcePath)) shippedIpsBuildIds.push_back(utils::ipsBuildIdFromPath(f.sourcePath));
+    }
 
     // 小文件聚合缓存（直接使用 buf.io，零动态分配）
     struct CachedEntry {
@@ -452,7 +457,7 @@ InstallResult installFromDir(const ModInfo& mod, const GameInfo& game, ModGameTy
 
             auto pchtxt = utils::isExefsBuildIdIps(file.sourcePath)
                               ? utils::writeIpsPatch(buf.io, bytesRead, fileName, mod.dirName, gameDirName, sessionIpsPaths)
-                              : utils::writePchtxt(buf.io, bytesRead, mod.dirName, gameDirName, sessionIpsPaths);
+                              : utils::writePchtxt(buf.io, bytesRead, mod.dirName, gameDirName, sessionIpsPaths, &shippedIpsBuildIds);
             for (const auto& p : pchtxt.newIpsPaths) writtenFiles.push_back(p);
             if (!pchtxt.ipsDir.empty() &&
                 std::find(scan.dirs.begin(), scan.dirs.end(), pchtxt.ipsDir) == scan.dirs.end()) {

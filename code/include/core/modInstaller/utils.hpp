@@ -162,9 +162,21 @@ struct PchtxtWriteResult {
  * @param gameDirName 游戏目录名（用于构建唯一 ips 目录）
  * @param sessionIpsPaths IPS files already written by the current install; a pchtxt targeting
  *        one of them (same build id) is merged into it instead of overwriting it
+ * @param skipBuildIds builds the mod already patches with a ready-made Atmosphere IPS: the pchtxt copy of the same
+ *        patch (often shipped as an "optional"/emulator alternative) is not converted a second time
  * @return pchtxt 转换和写入结果
  */
-PchtxtWriteResult writePchtxt(const void* data, size_t len, const std::string& modDirName, const std::string& gameDirName, std::vector<std::string>& sessionIpsPaths);
+PchtxtWriteResult writePchtxt(const void* data, size_t len, const std::string& modDirName, const std::string& gameDirName, std::vector<std::string>& sessionIpsPaths,
+                              const std::vector<std::string>* skipBuildIds = nullptr);
+
+/** @brief Upper-case build id of an IPS patch path ("<16-64 hex>.ips"), or empty when the name is not a build id */
+std::string ipsBuildIdFromPath(const std::string& path);
+
+/** @brief True when two build ids name the same executable (Atmosphere accepts truncated ids: prefix match) */
+bool buildIdsMatch(const std::string& a, const std::string& b);
+
+/** @brief True when any id in the list matches buildId */
+bool containsBuildId(const std::vector<std::string>& ids, const std::string& buildId);
 
 /**
  * @brief True for an emulator-layout exefs patch: ".../exefs/<BUILDID>.ips" (16-64 hex chars). Atmosphere ignores

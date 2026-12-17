@@ -64,6 +64,21 @@ std::string formatHosVersion() {
     return std::string(buf);
 }
 
+/** @brief Atmosphere version from the Exosphere API config item (65000), or "unknown" when spl is unavailable */
+std::string formatAmsVersion() {
+    std::string out = "unknown";
+    if (R_FAILED(splInitialize())) return out;
+    u64 v = 0;
+    if (R_SUCCEEDED(splGetConfig(static_cast<SplConfigItem>(65000), &v))) {
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "%u.%u.%u", static_cast<unsigned>((v >> 56) & 0xFF),
+                      static_cast<unsigned>((v >> 48) & 0xFF), static_cast<unsigned>((v >> 40) & 0xFF));
+        out = buf;
+    }
+    splExit();
+    return out;
+}
+
 const char* appletModeLabel() {
     AppletType at = appletGetAppletType();
     if (at == AppletType_Application || at == AppletType_SystemApplication) {
@@ -374,6 +389,39 @@ std::string collectContentModsSummary() {
     return out.empty() ? "  (none found)\n" : out;
 }
 
+/** @brief Lists /atmosphere/exefs_patches sets: code patches applied by build id, invisible in contents/<TID>/exefs */
+std::string collectExefsPatchesSummary() {
+    static const char* kPatchesDir = "/atmosphere/exefs_patches";
+    DIR* dir = opendir(kPatchesDir);
+    if (!dir) return "  (none)\n";
+    std::string out;
+    int sets = 0;
+    constexpr int kMaxSets = 48;
+    while (struct dirent* ent = readdir(dir)) {
+        if (!ent->d_name || ent->d_name[0] == '.') continue;
+        std::string setDir = std::string(kPatchesDir) + "/" + ent->d_name;
+        DIR* sdir = opendir(setDir.c_str());
+        if (!sdir) continue;
+        std::string files;
+        struct stat st{};
+        while (struct dirent* fent = readdir(sdir)) {
+            if (!fent->d_name || fent->d_name[0] == '.') continue;
+            std::string full = setDir + "/" + fent->d_name;
+            long long sz = (stat(full.c_str(), &st) == 0) ? static_cast<long long>(st.st_size) : -1;
+            if (!files.empty()) files += ", ";
+            files += std::string(fent->d_name) + " (" + std::to_string(sz) + " B)";
+        }
+        closedir(sdir);
+        out += "  - " + std::string(ent->d_name) + ": " + (files.empty() ? std::string("(empty)") : files) + "\n";
+        if (++sets >= kMaxSets) {
+            out += "  ... (truncated)\n";
+            break;
+        }
+    }
+    closedir(dir);
+    return out.empty() ? "  (none)\n" : out;
+}
+
 std::string collectActiveCheatsSummary() {
     std::string out;
     static const char* kContentsDir = "/atmosphere/contents";
@@ -473,7 +521,7 @@ void init() {
     auto heap = deviceInfo::Memory::getHeapUsage();
     writeLineLocked("INFO", "Boot", "=== NX Mod Manager Reborn v" APP_VERSION " ===");
     writeLineLocked("INFO", "Boot",
-        std::string("HOS=") + formatHosVersion() +
+        std::string("HOS=") + formatHosVersion() + " | AMS=" + formatAmsVersion() +
         " | Mode=" + appletModeLabel() +
         " | Heap=" + std::to_string(heap.usedMB) + "/" + std::to_string(heap.totalMB) + " MB" +
         " | Net=" + (deviceInfo::Network::isAvailable() ? "Online" : "Offline"));
@@ -629,6 +677,7 @@ CollectResult collectDiagnosticBundle(const std::string& extraContext) {
     report += "App Version     : v" APP_VERSION "\n";
     report += "NRO Path        : " + std::string(config::getNroPath()) + "\n";
     report += "Horizon OS      : " + formatHosVersion() + "\n";
+    report += "Atmosphere      : " + formatAmsVersion() + "\n";
     report += "Runtime Mode    : " + std::string(appletModeLabel()) + "\n";
     report += "Heap Usage      : " + std::to_string(heap.usedMB) + " / " + std::to_string(heap.totalMB) + " MB\n";
     report += "Network         : " + std::string(deviceInfo::Network::isAvailable() ? "Connected" : "Offline") + "\n";
@@ -648,6 +697,8 @@ CollectResult collectDiagnosticBundle(const std::string& extraContext) {
 
     report += "\nCode (exefs) / romfs Mods on SD:\n";
     report += collectContentModsSummary();
+    report += "\nExefs Patches (/atmosphere/exefs_patches):\n";
+    report += collectExefsPatchesSummary();
     report += "\nActive Atmosphere Cheats on SD:\n";
     report += collectActiveCheatsSummary();
 

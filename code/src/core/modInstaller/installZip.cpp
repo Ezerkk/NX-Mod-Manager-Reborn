@@ -244,6 +244,12 @@ InstallResult installFromZip(const ModInfo& mod, const GameInfo& game, ModGameTy
     bool cancelled = false;
     bool failed = false;
     std::vector<std::string> sessionIpsPaths;
+    // Build ids the mod already patches with a ready-made Atmosphere IPS: a pchtxt for the same build is the
+    // emulator / optional copy of that patch and must not be applied twice
+    std::vector<std::string> shippedIpsBuildIds;
+    for (const auto& f : modFiles) {
+        if (utils::isExefsBuildIdIps(f.entry->path)) shippedIpsBuildIds.push_back(utils::ipsBuildIdFromPath(f.entry->path));
+    }
 
     // 解压 + 写入
     for (int i = 0; i < totalFiles; ++i) {
@@ -320,7 +326,7 @@ InstallResult installFromZip(const ModInfo& mod, const GameInfo& game, ModGameTy
 
             auto pchtxt = utils::isExefsBuildIdIps(modFiles[i].entry->path)
                               ? utils::writeIpsPatch(buf.io, pchtxtSize, fileName, mod.dirName, gameDirName, sessionIpsPaths)
-                              : utils::writePchtxt(buf.io, pchtxtSize, mod.dirName, gameDirName, sessionIpsPaths);
+                              : utils::writePchtxt(buf.io, pchtxtSize, mod.dirName, gameDirName, sessionIpsPaths, &shippedIpsBuildIds);
             for (const auto& p : pchtxt.newIpsPaths) writtenFiles.push_back(p);
             if (!pchtxt.ipsDir.empty() &&
                 std::find(targetDirs.begin(), targetDirs.end(), pchtxt.ipsDir) == targetDirs.end()) {

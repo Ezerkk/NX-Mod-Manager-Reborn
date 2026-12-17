@@ -207,6 +207,20 @@ int variantPriorityScore(const std::string& name) {
     penalize("ex ", 40);
     penalize("hg ", 40);
     penalize("(", 20);
+    // Builds packaged for emulators / PC ports: same files at best, emulator-only tweaks at worst
+    for (const char* emu : {"emulator", "yuzu", "ryujinx", "ryubing", "suyu", "sudachi", "citron", "eden", "recomp"}) {
+        if (low.find(emu) != std::string::npos) {
+            score += 250;
+            break;
+        }
+    }
+    // Console layouts win ties ("Switch/atmosphere/...", "Hardware", "Console")
+    for (const char* hw : {"switch", "atmosphere", "hardware", "console"}) {
+        if (low.find(hw) != std::string::npos) {
+            score -= 150;
+            break;
+        }
+    }
     return score;
 }
 
