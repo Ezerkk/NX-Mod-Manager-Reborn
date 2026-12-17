@@ -22,6 +22,8 @@
 
 namespace ModInstaller {
 
+constexpr int kMaxConflictLogLines = 40; // cap per-file conflict log lines
+
 namespace {
 
 enum class ZipFileAction {
@@ -211,13 +213,17 @@ InstallResult installFromZip(const ModInfo& mod, const GameInfo& game, ModGameTy
             modFiles[i].action = ZipFileAction::SkipConflict;
             ++copiedFiles;
             result.skippedCount++;
+            if (result.skippedCount <= kMaxConflictLogLines) appLog::info("Installer", "Kept existing (conflict): " + modFiles[i].targetPath);
         } else {
             modFiles[i].action = ZipFileAction::OverwriteConflict;
             result.overwrittenCount++;
+            if (result.overwrittenCount <= kMaxConflictLogLines) appLog::info("Installer", "Overwrote with backup: " + modFiles[i].targetPath);
         }
     }
 
     if (policy == ConflictPolicy::Ask && result.conflictCount > 0) {
+        appLog::info("Installer", "Conflict for '" + mod.displayName + "': " + std::to_string(result.conflictCount) +
+                                      " file(s), owner='" + result.conflictMod + "', first=" + result.errorFile);
         return result;
     }
 

@@ -22,6 +22,8 @@
 
 namespace ModInstaller {
 
+constexpr int kMaxConflictLogLines = 40; // cap per-file conflict log lines
+
 namespace {
 
 constexpr int64_t smallFileThreshold = 8 * 1024 * 1024;   // 8MB
@@ -290,13 +292,17 @@ InstallResult installFromDir(const ModInfo& mod, const GameInfo& game, ModGameTy
             file.action = FileAction::SkipConflict;
             ++copiedFiles;
             result.skippedCount++;
+            if (result.skippedCount <= kMaxConflictLogLines) appLog::info("Installer", "Kept existing (conflict): " + file.targetPath);
         } else {
             file.action = FileAction::OverwriteConflict;
             result.overwrittenCount++;
+            if (result.overwrittenCount <= kMaxConflictLogLines) appLog::info("Installer", "Overwrote with backup: " + file.targetPath);
         }
     }
 
     if (policy == ConflictPolicy::Ask && result.conflictCount > 0) {
+        appLog::info("Installer", "Conflict for '" + mod.displayName + "': " + std::to_string(result.conflictCount) +
+                                      " file(s), owner='" + result.conflictMod + "', first=" + result.errorFile);
         return result;
     }
 

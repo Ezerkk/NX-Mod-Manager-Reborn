@@ -551,6 +551,7 @@
     "installMergedNote": "Mesclado automaticamente: {} arquivo(s) (RSTB)",
     "installSkippedNote": "Mantido existente em conflito: {} arquivo(s)",
     "installOverwrittenNote": "Substituído com backup reversível: {} arquivo(s)",
+    "installCodeModNote": "Atenção: este mod tem código (exefs) e outro mod de código já está ativo neste jogo: {}\nDois mods de código juntos podem impedir o jogo de abrir (pacotes \"tudo em um\" já incluem outros mods). Se o jogo não abrir, desative um deles.",
     "importSmm": "Importar de /mods",
     "importSmmDesc": "Importa mods da pasta /mods/ (SimpleModManager / SimpleModDownloader) direto para este jogo\n - Move os arquivos instantaneamente sem duplicar espaço no cartão SD\n - Detecta automaticamente a pasta deste jogo por TID ou nome",
     "importSmmTitle": "Importar de /mods",

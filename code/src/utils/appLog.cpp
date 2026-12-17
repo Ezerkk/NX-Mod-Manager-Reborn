@@ -155,6 +155,19 @@ std::string readTailLines(const std::string& path, size_t maxLines) {
     return text.substr(startIdx);
 }
 
+bool startsWithIgnoreCase(const std::string& s, const char* prefix) {
+    size_t plen = std::strlen(prefix);
+    if (s.size() < plen) return false;
+    for (size_t i = 0; i < plen; ++i) {
+        char a = s[i];
+        char b = prefix[i];
+        if (a >= 'A' && a <= 'Z') a = static_cast<char>(a - 'A' + 'a');
+        if (b >= 'A' && b <= 'Z') b = static_cast<char>(b - 'A' + 'a');
+        if (a != b) return false;
+    }
+    return true;
+}
+
 bool endsWithIgnoreCase(const std::string& s, const char* suffix) {
     size_t slen = std::strlen(suffix);
     if (s.size() < slen) return false;
@@ -294,6 +307,71 @@ void clearDirectoryFiles(const std::string& dirPath) {
         }
     }
     closedir(dir);
+}
+
+/**
+ * @brief Lists code mods (exefs/) and romfs replacements per title: two code mods hooking the same game code, or a
+ *        partial romfs set mixed from several mods, are the usual reasons a game stops booting without a crash report.
+ */
+std::string collectContentModsSummary() {
+    std::string out;
+    static const char* kContentsDir = "/atmosphere/contents";
+    DIR* dir = opendir(kContentsDir);
+    if (!dir) return "  (none — /atmosphere/contents not found)\n";
+
+    int titles = 0;
+    constexpr int kMaxTitles = 48;
+    while (struct dirent* ent = readdir(dir)) {
+        if (!ent->d_name || ent->d_name[0] == '.') continue;
+        std::string tid(ent->d_name);
+        if (tid.size() != 16) continue;
+
+        std::string base = std::string(kContentsDir) + "/" + tid;
+        std::string exefsDir = base + "/exefs";
+        std::string romfsDir = base + "/romfs";
+        struct stat st{};
+        bool hasRomfs = stat(romfsDir.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+        DIR* edir = opendir(exefsDir.c_str());
+        if (!edir && !hasRomfs) continue;
+
+        uint64_t appId = format::appIdFromHex(tid);
+        std::string gameLabel;
+        if (appId) {
+            auto meta = gameNacp::getGameNACP(appId);
+            gameLabel = !meta.name.empty() ? meta.name : gameNacp::getEnglishName(appId);
+        }
+        if (gameLabel.empty()) {
+            if (auto mapped = TidMapCache::instance().findByTid(tid)) gameLabel = mapped->name;
+        }
+        int64_t installedVer = appId ? gameNacp::getInstalledUpdateVersion(appId) : -1;
+        out += "  - " + tid + (gameLabel.empty() ? "" : " (" + gameLabel + ")") +
+               (installedVer >= 0 ? " [consoleUpdate=" + std::to_string(installedVer) + "]" : "") + "\n";
+
+        if (edir) {
+            std::string files;
+            int codeModules = 0;
+            while (struct dirent* fent = readdir(edir)) {
+                if (!fent->d_name || fent->d_name[0] == '.') continue;
+                std::string fname(fent->d_name);
+                std::string full = exefsDir + "/" + fname;
+                long long sz = (stat(full.c_str(), &st) == 0) ? static_cast<long long>(st.st_size) : -1;
+                if (startsWithIgnoreCase(fname, "subsdk")) ++codeModules;
+                if (!files.empty()) files += ", ";
+                files += fname + " (" + std::to_string(sz) + " B)";
+            }
+            closedir(edir);
+            out += "      exefs: " + (files.empty() ? std::string("(empty)") : files) + "\n";
+            if (codeModules > 1) out += "      ! " + std::to_string(codeModules) + " code modules (subsdk*) active at once\n";
+        }
+        if (hasRomfs) out += "      romfs: present\n";
+
+        if (++titles >= kMaxTitles) {
+            out += "  ... (truncated)\n";
+            break;
+        }
+    }
+    closedir(dir);
+    return out.empty() ? "  (none found)\n" : out;
 }
 
 std::string collectActiveCheatsSummary() {
@@ -568,6 +646,8 @@ CollectResult collectDiagnosticBundle(const std::string& extraContext) {
         report += "  - " + f + "\n";
     }
 
+    report += "\nCode (exefs) / romfs Mods on SD:\n";
+    report += collectContentModsSummary();
     report += "\nActive Atmosphere Cheats on SD:\n";
     report += collectActiveCheatsSummary();
 

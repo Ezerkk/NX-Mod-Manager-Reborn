@@ -573,6 +573,7 @@
     "installMergedNote": "已自動合併：{} 個檔案 (RSTB)",
     "installSkippedNote": "已跳過並保留現有：{} 個檔案",
     "installOverwrittenNote": "已備份並覆蓋：{} 個檔案",
+    "installCodeModNote": "注意：此模組包含程式碼（exefs），且該遊戲已有其他程式碼模組生效：{}\n多個程式碼模組同時啟用可能導致遊戲無法啟動（合集包已包含其他模組）。如無法啟動，請停用其中一個。",
     "importSmm": "從 /mods 匯入",
     "importSmmDesc": "直接匯入 SD 卡 /mods/ 目錄（SimpleModManager / SimpleModDownloader）中的模組\n - 直接移動檔案，不重複佔用 SD 卡空間\n - 自動依 TID 或遊戲名稱比對對應資料夾",
     "importSmmTitle": "從 /mods 匯入",

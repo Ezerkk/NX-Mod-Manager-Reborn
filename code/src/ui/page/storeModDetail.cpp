@@ -540,6 +540,20 @@ size_t StoreModDetail::computeBestFileIndex() {
             score -= 250;
         }
 
+        // "tkmm" builds are meant to be merged on PC by TotK Mod Manager: they may lack the runtime merge data the
+        // plain Switch build ships (e.g. Zonai Fieldworks), so never prefer them for a direct SD install.
+        if (fname.find("tkmm") != std::string::npos || desc.find("tkmm only") != std::string::npos) score -= 300;
+
+        // Emulator / PC builds: still usable on console sometimes, so only a soft penalty. A build that explicitly
+        // matches the installed game version (+150) can still win over a "switch" build without version info.
+        static constexpr const char* kEmuTokens[] = {"emulator", "yuzu", "ryujinx", "suyu", "sudachi", "citron", "recomp"};
+        for (const char* tok : kEmuTokens) {
+            if (combo.find(tok) != std::string::npos) {
+                score -= 100;
+                break;
+            }
+        }
+
         if (combo.find("vanilla") != std::string::npos) score += 100;
         if (combo.find("standalone") != std::string::npos) score += 80;
         if (combo.find("switch") != std::string::npos) score += 40;

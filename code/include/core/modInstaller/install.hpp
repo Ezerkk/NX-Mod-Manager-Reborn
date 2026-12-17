@@ -46,6 +46,7 @@ struct InstallResult {
     int mergedCount = 0;        // 自动合并的文件数（如 BotW RSTB）
     int skippedCount = 0;       // 跳过保留的冲突文件数
     int overwrittenCount = 0;   // 备份后替换的冲突文件数
+    std::string codeModWarning; // Other code mods (exefs/subsdk*) already active for this game, e.g. "subsdk5 (Zonai Hookshot)"
 };
 
 /** @brief 模组卸载结果 */

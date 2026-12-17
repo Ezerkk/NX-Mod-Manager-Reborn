@@ -573,6 +573,7 @@
     "installMergedNote": "自動マージ済み: {} 件 (RSTB)",
     "installSkippedNote": "競合ファイルを保持: {} 件",
     "installOverwrittenNote": "バックアップ付きで上書き: {} 件",
+    "installCodeModNote": "注意：このMODはコード（exefs）を含み、このゲームでは別のコードMODが有効です：{}\nコードMODを同時に使うとゲームが起動しなくなる場合があります（オールインワンパックは他のMODを含みます）。起動しない場合はどちらかを無効にしてください。",
     "importSmm": "/mods からインポート",
     "importSmmDesc": "SDカードの /mods/（SimpleModManager / SimpleModDownloader）からMODを直接インポートします\n - SD容量を消費せず即座に移動します\n - TIDやゲーム名から対象フォルダを自動検出します",
     "importSmmTitle": "/mods からインポート",
