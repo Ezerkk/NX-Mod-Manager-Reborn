@@ -11,7 +11,7 @@
 
 #include <borealis/core/i18n.hpp>
 #include <cstdio>
-#include <mbedtls/md5.h>
+#include <mbedtls/md.h>
 #include <switch.h>
 #include <vector>
 
@@ -219,9 +219,10 @@ std::string md5OfFile(const std::string& path, std::stop_token token) {
     fs::FileReader reader;
     if (reader.open(path) != 0) return "";
 
-    mbedtls_md5_context ctx;
-    mbedtls_md5_init(&ctx);
-    bool ok = mbedtls_md5_starts(&ctx) == 0;
+    // Generic API: mbedtls_md5_*() return void in mbedTLS 2 (CI toolchain) and int in mbedTLS 3
+    mbedtls_md_context_t ctx;
+    mbedtls_md_init(&ctx);
+    bool ok = mbedtls_md_setup(&ctx, mbedtls_md_info_from_type(MBEDTLS_MD_MD5), 0) == 0 && mbedtls_md_starts(&ctx) == 0;
     std::vector<uint8_t> buf(512 * 1024);
     int64_t total = 0;
     while (ok && total < reader.size()) {
@@ -234,12 +235,12 @@ std::string md5OfFile(const std::string& path, std::stop_token token) {
             ok = false; // read error before the end of the file
             break;
         }
-        ok = mbedtls_md5_update(&ctx, buf.data(), n) == 0;
+        ok = mbedtls_md_update(&ctx, buf.data(), n) == 0;
         total += static_cast<int64_t>(n);
     }
     unsigned char digest[16] = {};
-    ok = ok && mbedtls_md5_finish(&ctx, digest) == 0;
-    mbedtls_md5_free(&ctx);
+    ok = ok && mbedtls_md_finish(&ctx, digest) == 0;
+    mbedtls_md_free(&ctx);
     if (!ok) return "";
 
     static const char* kHex = "0123456789abcdef";
