@@ -126,8 +126,8 @@ private:
     bool showDownloadedPrompt(const api::mod::ModDetail& detail, bool fileAlreadyChosen);
     void showDownloadConfirmDialog();
     void startDownload(bool updateMode);
-    void finishDownloadOnMainThread(const std::string& gameTid, const std::string& gameNameEn, const std::string& gameName, const std::string& modDirName, const std::string& stagedPath, bool isZip, const std::string& modName);
+    void finishDownloadOnMainThread(const std::string& gameTid, const std::string& gameNameEn, const std::string& gameName, const std::string& modDirName, const std::string& stagedPath, bool isZip, const std::string& modName, const std::string& note);
     void loadGameMetadata(int gameIndex, const std::string& gameTid);
-    void finishUpdateOnMainThread(const std::string& stagedPath, bool isZip, const std::string& modName);
+    void finishUpdateOnMainThread(const std::string& stagedPath, bool isZip, const std::string& modName, const std::string& note);
     void showCompleteDialog(const std::string& message);
 };

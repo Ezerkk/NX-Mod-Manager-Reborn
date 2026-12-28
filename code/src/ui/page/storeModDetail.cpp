@@ -27,6 +27,8 @@
 #include "utils/fsHelper.hpp"
 #include "utils/textClean.hpp"
 #include "utils/threadPool.hpp"
+#include "store/patchRepoPath.hpp"
+#include "utils/zipReader.hpp"
 #include <borealis/core/cache_helper.hpp>
 #include <borealis/core/i18n.hpp>
 #include <chrono>
@@ -35,6 +37,7 @@
 #include <mutex>
 #include <cstdio>
 #include <yoga/Yoga.h>
+#include <strings.h>
 
 StoreModDetail::StoreModDetail(
     int modId,
@@ -811,6 +814,43 @@ bool StoreModDetail::showDownloadedPrompt(const api::mod::ModDetail& detail, boo
     return true;
 }
 
+namespace {
+
+/** @brief Sources whose patches only match one build of the game (the version comes from the repository path) */
+bool isVersionedPatch(const api::mod::ModDetail& detail) {
+    return detail.providerKey == "github_theboy181" || detail.providerKey == "github_kenjinx" ||
+           detail.providerKey == "github_stevensnd" || detail.providerKey == "github_stevensnd_ue";
+}
+
+std::string wrongVersionNote(const std::string& patchVersions, const std::string& gameVersion) {
+    return "[!] " + brls::getStr("page/storeModDetail/patchWrongVersion", patchVersions, format::cleanVersion(gameVersion));
+}
+
+/** @brief Every .pchtxt inside a downloaded mod, still zipped or already extracted */
+std::vector<std::string> listPchtxt(const std::string& stagedPath, bool isZip) {
+    std::vector<std::string> out;
+    auto add = [&](const std::string& path) {
+        if (path.size() > 7 && strcasecmp(path.c_str() + path.size() - 7, ".pchtxt") == 0) out.push_back(path);
+    };
+    if (isZip) {
+        ZipReader zip(stagedPath);
+        if (zip.isOpen()) for (const auto& entry : zip.files()) add(entry.path);
+        return out;
+    }
+    std::vector<std::string> dirs = {stagedPath};
+    while (!dirs.empty()) {
+        std::string dir = std::move(dirs.back());
+        dirs.pop_back();
+        for (const auto& e : fs::listItems(dir)) {
+            if (e.isFile) add(dir + "/" + e.name);
+            else if (e.name != "romfs") dirs.push_back(dir + "/" + e.name); // can hold thousands of files, never a pchtxt
+        }
+    }
+    return out;
+}
+
+} // namespace
+
 void StoreModDetail::showDownloadConfirmDialog() {
     auto& detail = m_manager.getDetail();
     size_t idx = std::min(m_manager.selectedFileIndex(), detail.files.size() - 1);
@@ -848,6 +888,9 @@ void StoreModDetail::showDownloadConfirmDialog() {
         }
     }
     if (detail.filesBehindUpdate) prompt += "\n\n" + filesBehindUpdateNote(detail);
+    if (isVersionedPatch(detail) && patchVersionDiffers(detail.gameVersion, m_gameVersion)) {
+        prompt += "\n\n" + wrongVersionNote(format::cleanVersion(detail.gameVersion), m_gameVersion);
+    }
 
     CustomDialog::show(prompt, {
         {brls::getStr("page/storeModDetail/cancel"), [] { CustomDialog::close(); }},
@@ -1242,19 +1285,26 @@ void StoreModDetail::startDownload(bool updateMode) {
             isZip = false;
         }
 
-        brls::sync([this, updateMode, gameTid, gameNameEn, gameName, modDirName, stagedPath, isZip, modName, token] {
+        std::string note;
+        std::string otherVersions = patchVersionsWithoutGame(listPchtxt(stagedPath, isZip), gameVersion);
+        if (!otherVersions.empty()) {
+            appLog::warn("StoreModDetail", modName + " only has patches for game version(s) " + otherVersions + ", installed: " + gameVersion);
+            note = "\n\n" + wrongVersionNote(otherVersions, gameVersion);
+        }
+
+        brls::sync([this, updateMode, gameTid, gameNameEn, gameName, modDirName, stagedPath, isZip, modName, note, token] {
             if (token.stop_requested()) {
                 if (isZip) fs::deleteFile(stagedPath);
                 else fs::removeDirAll(stagedPath);
                 return;
             }
-            if (updateMode) finishUpdateOnMainThread(stagedPath, isZip, modName);
-            else finishDownloadOnMainThread(gameTid, gameNameEn, gameName, modDirName, stagedPath, isZip, modName);
+            if (updateMode) finishUpdateOnMainThread(stagedPath, isZip, modName, note);
+            else finishDownloadOnMainThread(gameTid, gameNameEn, gameName, modDirName, stagedPath, isZip, modName, note);
         });
     }, dlToken);
 }
 
-void StoreModDetail::finishDownloadOnMainThread(const std::string& gameTid, const std::string& gameNameEn, const std::string& gameName, const std::string& modDirName, const std::string& stagedPath, bool isZip, const std::string& modName) {
+void StoreModDetail::finishDownloadOnMainThread(const std::string& gameTid, const std::string& gameNameEn, const std::string& gameName, const std::string& modDirName, const std::string& stagedPath, bool isZip, const std::string& modName, const std::string& note) {
     ProgressDialog::hideButtons();
 
     std::string gameDir;
@@ -1286,7 +1336,7 @@ void StoreModDetail::finishDownloadOnMainThread(const std::string& gameTid, cons
     m_gameManager.setPendingFocusPath(gameDir);
     m_installedIcon->setVisibility(brls::Visibility::VISIBLE);
     appLog::info("StoreModDetail", "Download complete: " + modName + " -> " + gameDir);
-    showCompleteDialog(brls::getStr("page/storeModDetail/downloadComplete", modName));
+    showCompleteDialog(brls::getStr("page/storeModDetail/downloadComplete", modName) + note);
 }
 
 void StoreModDetail::loadGameMetadata(int gameIndex, const std::string& gameTid) {
@@ -1309,7 +1359,7 @@ void StoreModDetail::loadGameMetadata(int gameIndex, const std::string& gameTid)
     if (iconId > 0) game.iconId = iconId;
 }
 
-void StoreModDetail::finishUpdateOnMainThread(const std::string& stagedPath, bool isZip, const std::string& modName) {
+void StoreModDetail::finishUpdateOnMainThread(const std::string& stagedPath, bool isZip, const std::string& modName, const std::string& note) {
     ProgressDialog::hideButtons();
 
     auto& detail = m_manager.getDetail();
@@ -1335,7 +1385,7 @@ void StoreModDetail::finishUpdateOnMainThread(const std::string& stagedPath, boo
     applyLocalState();
     updateDetail();
 
-    showCompleteDialog(brls::getStr("page/storeModDetail/updateComplete", modName));
+    showCompleteDialog(brls::getStr("page/storeModDetail/updateComplete", modName) + note);
 }
 
 void StoreModDetail::showCompleteDialog(const std::string& message) {

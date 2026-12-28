@@ -368,7 +368,8 @@
     "confirm": "Confirm",
 
     "loadFailed": "Failed to load",
-    "patchForSwitch": "Made by the author for real Switch hardware.",
+    "patchForSwitch": "Made by the author for real Switch hardware. 60 FPS patches may need overclocking: if the console cannot hold 60 FPS, the game can run in slow motion.",
+    "patchWrongVersion": "This patch is for game version {}, but yours is {}. It will probably have no effect, and it may keep the game from opening.",
     "patchEmulatorTested": "These patches are mostly tested on emulators. On a real Switch, high resolutions (2K and above) can crash or slow the game down. Prefer FPS, 1080p or visual patches, and match your game version.",
     "noComments": "No comments yet",
 

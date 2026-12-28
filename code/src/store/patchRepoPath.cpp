@@ -257,3 +257,35 @@ PatchRepoPath parsePatchRepoPath(const std::string& relPath) {
     p.valid = true;
     return p;
 }
+
+bool patchVersionDiffers(const std::string& patchVersion, const std::string& gameVersion) {
+    auto key = [](const std::string& text) {
+        std::string digits;
+        for (char ch : pureVersion(text)) {
+            if (isDigit(ch)) digits.push_back(ch);
+            else if (ch != '.') break; // "1.0.5A", "1.0.3-bk1"
+        }
+        while (!digits.empty() && digits.back() == '0') digits.pop_back();
+        return digits;
+    };
+    std::string patch = key(patchVersion);
+    std::string game = key(gameVersion);
+    return !patch.empty() && !game.empty() && patch != game;
+}
+
+std::string patchVersionsWithoutGame(const std::vector<std::string>& paths, const std::string& gameVersion) {
+    std::vector<std::string> versions;
+    for (const auto& path : paths) {
+        if (path.size() < 7 || lower(path.substr(path.size() - 7)) != ".pchtxt") continue;
+        size_t slash = path.rfind('/');
+        size_t begin = slash == std::string::npos ? 0 : slash + 1;
+        std::string version = pureVersion(path.substr(begin, path.size() - 7 - begin));
+        // A patch without a version in its name, or for the installed one, may well work
+        if (version.empty() || !patchVersionDiffers(version, gameVersion)) return "";
+        if (std::find(versions.begin(), versions.end(), version) == versions.end()) versions.push_back(version);
+    }
+    std::sort(versions.begin(), versions.end());
+    std::string out;
+    for (const auto& version : versions) out += (out.empty() ? "" : ", ") + version;
+    return out;
+}

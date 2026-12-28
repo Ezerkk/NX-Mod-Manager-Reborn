@@ -368,7 +368,8 @@
     "confirm": "确认",
 
     "loadFailed": "加载失败",
-    "patchForSwitch": "作者专为 Switch 实机制作的版本。",
+    "patchForSwitch": "作者专为 Switch 实机制作的版本。60 FPS 补丁可能需要超频：如果主机无法稳定 60 FPS，游戏可能会变成慢动作。",
+    "patchWrongVersion": "此补丁适用于游戏版本 {}，而您的版本是 {}。它很可能不起作用，甚至可能导致游戏无法启动。",
     "patchEmulatorTested": "这些补丁主要在模拟器上测试。在 Switch 实机上，高分辨率（2K 及以上）可能导致崩溃或卡顿。建议选择帧率、1080p 或画面类补丁，并确认游戏版本一致。",
     "noComments": "暂无留言",
 

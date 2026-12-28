@@ -368,7 +368,8 @@
     "confirm": "確認",
 
     "loadFailed": "載入失敗",
-    "patchForSwitch": "作者專為 Switch 實機製作的版本。",
+    "patchForSwitch": "作者專為 Switch 實機製作的版本。60 FPS 修補可能需要超頻：如果主機無法穩定 60 FPS，遊戲可能會變成慢動作。",
+    "patchWrongVersion": "此修補適用於遊戲版本 {}，而您的版本是 {}。它很可能沒有效果，甚至可能導致遊戲無法啟動。",
     "patchEmulatorTested": "這些修補主要在模擬器上測試。在 Switch 實機上，高解析度（2K 以上）可能導致當機或變慢。建議選擇幀率、1080p 或畫面類修補，並確認遊戲版本一致。",
     "noComments": "暫無留言",
 

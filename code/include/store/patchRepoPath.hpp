@@ -10,6 +10,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 struct PatchRepoPath {
     bool valid = false;
@@ -22,3 +23,15 @@ struct PatchRepoPath {
 
 /** @brief Parse a repository-relative path; valid is false for files that are not installable mods */
 PatchRepoPath parsePatchRepoPath(const std::string& relPath);
+
+/**
+ * @brief True when a patch was made for another version of the game.
+ *        Unknown versions never differ, and "1.12" counts as "1.1.2" (authors and Nintendo write them differently).
+ */
+bool patchVersionDiffers(const std::string& patchVersion, const std::string& gameVersion);
+
+/**
+ * @brief For mods shipping one <version>.pchtxt per game version: the versions they cover when the installed one is missing
+ * @return "1.1.0, 1.1.1"; empty when the installed version is covered or cannot be told
+ */
+std::string patchVersionsWithoutGame(const std::vector<std::string>& paths, const std::string& gameVersion);
