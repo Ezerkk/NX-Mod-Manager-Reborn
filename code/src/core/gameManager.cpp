@@ -308,8 +308,9 @@ void GameManager::deleteCustomDisplayName(int idx, const std::string& restoredNa
     m_jsonCache.save();
 }
 
-bool GameManager::removeGame(int idx) {
+bool GameManager::removeGame(int idx, bool* moveFailed) {
     auto& game = m_games[idx];
+    if (moveFailed) *moveFailed = false;
 
     // 确保中转站存在
     fs::ensureDir(config::transitDir);
@@ -320,7 +321,13 @@ bool GameManager::removeGame(int idx) {
     for (const auto& dirName : modDirs) {
         std::string src  = game.dirPath + "/" + dirName;
         std::string dest = fs::ensureUniqueDirPath(std::string(config::transitDir) + dirName);
-        fs::moveDir(src, dest);
+        if (!fs::moveDir(src, dest)) {
+            // cleanupGame() deletes the whole folder: never reach it while a mod is still inside
+            if (moveFailed) *moveFailed = true;
+            int left = fs::countDirs(game.dirPath);
+            setModCount(idx, left);
+            return false;
+        }
     }
 
     return cleanupGame(idx);

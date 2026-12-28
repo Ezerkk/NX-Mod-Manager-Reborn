@@ -25,11 +25,13 @@ public:
      * @param modDirName Sanitized mod folder name
      * @param stagedPath Downloaded .zip file path OR extracted mod directory path
      * @param isZip True if stagedPath is a .zip file; false if stagedPath is an extracted folder
+     * @param out Filled with the new entry on success
+     * @return False if the files could not be moved into place (nothing is left behind)
      */
-    ModInfo createDownloadedMod(const std::string& gameDir, std::string modDirName, const std::string& stagedPath, bool isZip);
+    bool createDownloadedMod(const std::string& gameDir, std::string modDirName, const std::string& stagedPath, bool isZip, ModInfo& out);
 
     /** @brief Same as createDownloadedMod, also persisting modInfo.json */
-    ModInfo saveDownloadedMod(const std::string& gameDir, std::string modDirName, const std::string& stagedPath, bool isZip);
+    bool saveDownloadedMod(const std::string& gameDir, std::string modDirName, const std::string& stagedPath, bool isZip);
 
     int modId() const { return m_modId; }
     const std::string& externalId() const { return m_externalId; }

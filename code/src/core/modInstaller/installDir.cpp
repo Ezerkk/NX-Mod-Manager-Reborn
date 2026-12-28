@@ -503,7 +503,7 @@ InstallResult installFromDir(const ModInfo& mod, const GameInfo& game, ModGameTy
             }
 
             size_t bytesRead = reader.read(static_cast<char*>(buf.io) + cacheSize, static_cast<size_t>(file.size));
-            if (bytesRead == 0 && file.size > 0) {
+            if (bytesRead != static_cast<size_t>(file.size)) {
                 result.errorFile = file.sourcePath;
                 result.errorMsg = brls::getStr("other/installer/readSourceFailedNoCode");
                 failed = true;
@@ -563,6 +563,13 @@ InstallResult installFromDir(const ModInfo& mod, const GameInfo& game, ModGameTy
             if (progressCb) progressCb({false, copiedFiles, totalFiles, fileName, written, file.size});
         }
 
+        // The target was created at full size: a read error would leave it padded with zeros
+        if (!writeError && !cancelled && written != file.size) {
+            result.errorFile = file.sourcePath;
+            result.errorMsg = brls::getStr("other/installer/readSourceFailedNoCode");
+            writeError = true;
+        }
+
         if (writeError || cancelled) {
             if (!isOverwrite) writtenFiles.push_back(file.targetPath);
             if (writeError) failed = true;
@@ -578,6 +585,12 @@ InstallResult installFromDir(const ModInfo& mod, const GameInfo& game, ModGameTy
     }
 
     // 失败/取消 → 回滚（先恢复备份文件，再清理新建文件与空目录）
+    // Without the manifest, uninstalling could never give the replaced files back: undo the install instead
+    if (!failed && !cancelled && !backupSession.commit()) {
+        result.errorFile = mod.path;
+        result.errorMsg = brls::getStr("other/installer/writeFailed", "BACKUP");
+        failed = true;
+    }
     if (failed || cancelled) {
         backupSession.rollback();
         utils::rollback(writtenFiles, scan.dirs, progressCb);
@@ -585,7 +598,6 @@ InstallResult installFromDir(const ModInfo& mod, const GameInfo& game, ModGameTy
     }
 
     fs::deleteFile(contentsPath + "/" + tid + "/romfs_metadata.bin");
-    backupSession.commit();
     refCount.save();
     specialRules.save();
     appLog::info("Installer", "Installed dir mod '" + mod.dirName + "' (files=" + std::to_string(totalFiles) +

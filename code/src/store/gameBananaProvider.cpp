@@ -8,6 +8,7 @@
 #include "store/gameBananaProvider.hpp"
 #include "api/utils.hpp"
 #include "store/tidMap.hpp"
+#include "utils/fsHelper.hpp"
 #include "utils/appLog.hpp"
 #include "utils/format.hpp"
 #include "utils/gameNacp.hpp"
@@ -19,7 +20,9 @@
 #include <borealis/core/i18n.hpp>
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -245,6 +248,49 @@ bool titlesLooselyMatch(const std::string& a, const std::string& b) {
 }
 
 /** @brief Convert GameBanana HTML description to clean readable plain text */
+void appendUtf8(std::string& out, uint32_t cp) {
+    if (cp < 0x80) {
+        out.push_back(static_cast<char>(cp));
+    } else if (cp < 0x800) {
+        out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else if (cp < 0x10000) {
+        out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else {
+        out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    }
+}
+
+/** @brief Decode "&#39;", "&#x27;" and the common named entities; false when it is not a known entity */
+bool decodeHtmlEntity(const std::string& ent, std::string& out) {
+    if (ent.size() > 3 && ent[1] == '#') {
+        bool hex = ent[2] == 'x' || ent[2] == 'X';
+        const char* digits = ent.c_str() + (hex ? 3 : 2);
+        char* end = nullptr;
+        unsigned long cp = std::strtoul(digits, &end, hex ? 16 : 10);
+        if (end == digits || *end != ';') return false;
+        if (cp < 0x20 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return false;
+        appendUtf8(out, cp == 0xA0 ? 0x20 : static_cast<uint32_t>(cp));
+        return true;
+    }
+    static const std::unordered_map<std::string, const char*> kNamed = {
+        {"&amp;", "&"},      {"&lt;", "<"},       {"&gt;", ">"},       {"&quot;", "\""},    {"&apos;", "'"},
+        {"&nbsp;", " "},     {"&ndash;", "–"},    {"&mdash;", "—"},    {"&hellip;", "…"},   {"&bull;", "•"},
+        {"&middot;", "·"},   {"&lsquo;", "‘"},    {"&rsquo;", "’"},    {"&ldquo;", "“"},    {"&rdquo;", "”"},
+        {"&laquo;", "«"},    {"&raquo;", "»"},    {"&copy;", "©"},     {"&reg;", "®"},      {"&trade;", "™"},
+        {"&deg;", "°"},      {"&times;", "×"},    {"&rarr;", "→"},     {"&larr;", "←"},
+    };
+    auto it = kNamed.find(ent);
+    if (it == kNamed.end()) return false;
+    out += it->second;
+    return true;
+}
+
 std::string htmlToPlainText(const std::string& html) {
     if (html.empty()) return "";
     std::string out;
@@ -270,14 +316,9 @@ std::string htmlToPlainText(const std::string& html) {
 
         if (html[i] == '&') {
             size_t semi = html.find(';', i + 1);
-            if (semi != std::string::npos && semi - i <= 8) {
-                std::string ent = html.substr(i, semi - i + 1);
-                if (ent == "&amp;") { out.push_back('&'); i = semi + 1; continue; }
-                if (ent == "&lt;") { out.push_back('<'); i = semi + 1; continue; }
-                if (ent == "&gt;") { out.push_back('>'); i = semi + 1; continue; }
-                if (ent == "&quot;") { out.push_back('"'); i = semi + 1; continue; }
-                if (ent == "&#39;" || ent == "&apos;") { out.push_back('\''); i = semi + 1; continue; }
-                if (ent == "&nbsp;") { out.push_back(' '); i = semi + 1; continue; }
+            if (semi != std::string::npos && semi - i <= 9 && decodeHtmlEntity(html.substr(i, semi - i + 1), out)) {
+                i = semi + 1;
+                continue;
             }
         }
 
@@ -1543,18 +1584,8 @@ api::mod::ModListResult GameBananaProvider::fetchModList(const StoreModQuery& qu
             }
         }
 
-        // If page 1 came up empty after filtering while more backend pages exist, probe up to 2 extra pages
-        int probePage = query.page;
-        while (query.page == 1 && raw.list.empty() && !raw.isComplete && probePage < 3 && !token.stop_requested()) {
-            probePage++;
-            auto nextRaw = fetchRawPage(probePage, useSwitchSubfeed);
-            if (!nextRaw.ok || token.stop_requested()) break;
-            raw.isComplete = nextRaw.isComplete;
-            raw.total = nextRaw.total;
-            filterSwitchCompatibleBatch(nextRaw.list, query.gameTid, mixedPcGame, &stats, token);
-            for (auto& m : nextRaw.list) raw.list.push_back(std::move(m));
-        }
-
+        // A page may come back empty after filtering while more backend pages exist: hasMore tells StoreModList to
+        // keep asking. (Merging pages 2-3 into page 1 here made the grid show their mods twice.)
         result.hasExplicitMore = true;
         result.hasMore = !raw.isComplete;
         result.total = raw.isComplete ? static_cast<int>(raw.list.size()) : raw.total;
@@ -1684,14 +1715,21 @@ api::mod::ModDetailResult GameBananaProvider::fetchModDetail(const StoreModDetai
             info.checksum = jsonStr(f, "_sMd5Checksum");
             info.dateAdded = unixToIsoUtc(jsonInt64(f, "_tsDateAdded", 0));
             info.description = htmlToPlainText(jsonStr(f, "_sDescription"));
+            yyjson_val* archivedVal = yyjson_obj_get(f, "_bIsArchived");
+            info.isArchived = archivedVal && yyjson_get_bool(archivedVal);
 
             if (!info.downloadUrl.empty()) {
                 newestFileTs = std::max<int64_t>(newestFileTs, jsonInt64(f, "_tsDateAdded", 0));
-                if (d.fileSize == 0 && info.fileSize > 0) d.fileSize = info.fileSize;
-                if (d.fileCrc32.empty() && !info.checksum.empty()) d.fileCrc32 = info.checksum.substr(0, std::min<size_t>(info.checksum.size(), 8));
                 d.files.push_back(std::move(info));
             }
         }
+    }
+
+    // Old uploads stay listed next to the current ones: show the current files first
+    std::stable_partition(d.files.begin(), d.files.end(), [](const api::mod::StoreFileInfo& f) { return !f.isArchived; });
+    for (const auto& f : d.files) {
+        if (d.fileSize == 0 && f.fileSize > 0) d.fileSize = f.fileSize;
+        if (d.fileCrc32.empty() && !f.checksum.empty()) d.fileCrc32 = f.checksum.substr(0, std::min<size_t>(f.checksum.size(), 8));
     }
 
     // Authors who moved distribution elsewhere keep posting updates without uploading files: flag it so the
@@ -1832,26 +1870,93 @@ api::ApiResult GameBananaProvider::downloadModFile(
         return {false, brls::getStr("other/api/modDownloadFailed")};
     }
 
-    auto resp = api::utils::downloadToFile(file.downloadUrl, destPath, progress, token);
-    if (api::utils::isOk(resp)) return {true, ""};
-    if (resp.cancelled) return {false, ""};
-    std::string detail = brls::getStr("other/api/modDownloadFailed");
-    if (resp.statusCode > 0) {
-        detail += " (HTTP " + std::to_string(resp.statusCode) + ")";
-    } else if (resp.networkCode != 0) {
-        detail += " (net " + std::to_string(resp.networkCode) + ")";
+    // Hashing re-reads the file from the SD card: only size is checked for huge packs to avoid a long pause
+    constexpr int64_t MAX_MD5_VERIFY_BYTES = 256LL * 1024 * 1024;
+
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        auto resp = api::utils::downloadToFile(file.downloadUrl, destPath, progress, token);
+        if (resp.cancelled || token.stop_requested()) return {false, ""};
+        if (!api::utils::isOk(resp)) {
+            std::string detail = brls::getStr("other/api/modDownloadFailed");
+            if (resp.writeFailed) detail = resp.error;
+            else if (resp.statusCode > 0) detail += " (HTTP " + std::to_string(resp.statusCode) + ")";
+            else if (resp.networkCode != 0) detail += " (net " + std::to_string(resp.networkCode) + ")";
+            appLog::warn("GameBanana", "Download failed for " + file.fileName + ": " + detail);
+            return {false, std::move(detail)};
+        }
+
+        if (file.checksum.size() != 32) return {true, ""};
+        int64_t size = fs::getFileSize(destPath);
+        std::string problem;
+        if (file.fileSize > 0 && size != file.fileSize) {
+            problem = "size " + std::to_string(size) + ", expected " + std::to_string(file.fileSize);
+        } else if (size <= MAX_MD5_VERIFY_BYTES) {
+            std::string md5 = api::utils::md5OfFile(destPath, token);
+            if (token.stop_requested()) return {false, ""};
+            if (!md5.empty() && md5 != toLowerCopy(file.checksum)) problem = "md5 " + md5 + ", expected " + file.checksum;
+        }
+        if (problem.empty()) return {true, ""};
+        appLog::warn("GameBanana", "Corrupted download of " + file.fileName + " (" + problem + ")" + (attempt == 0 ? ", trying again" : ""));
     }
-    appLog::warn("GameBanana", "Download failed for " + file.fileName + ": " + detail);
-    return {false, std::move(detail)};
+    fs::deleteFile(destPath);
+    return {false, brls::getStr("other/api/fileCorrupted")};
 }
 
 api::mod::ModUpdateCheckResult GameBananaProvider::checkModUpdates(
     const std::string&,
-    const std::string&,
-    std::stop_token) {
-    // Batch CRC32 update polling is not supported on GameBanana's public API;
-    // updates are checked when viewing a mod's detail page.
+    const std::string& modsJson,
+    std::stop_token token) {
+
     api::mod::ModUpdateCheckResult result;
+    const auto installedMap = api::mod::parseUpdateCheckJson(modsJson);
+    std::vector<std::pair<int, std::string>> installed(installedMap.begin(), installedMap.end());
+
+    // Core/Item/Data answers per item, so a deleted mod does not fail the whole batch (apiv11 Mod/Multi does)
+    constexpr size_t BATCH = 15;
+    for (size_t start = 0; start < installed.size(); start += BATCH) {
+        size_t end = std::min(installed.size(), start + BATCH);
+        std::string url = "https://api.gamebanana.com/Core/Item/Data?";
+        for (size_t i = start; i < end; ++i) {
+            if (i > start) url += "&";
+            url += "itemtype%5B%5D=Mod&itemid%5B%5D=" + std::to_string(installed[i].first) + "&fields%5B%5D=Files().aFiles()";
+        }
+        auto resp = gbGet(url, token);
+        if (token.stop_requested()) return result;
+        if (!api::utils::isOk(resp)) {
+            appLog::warn("GameBanana", "Update check failed (HTTP " + std::to_string(resp.statusCode) + ")");
+            return result;
+        }
+
+        yyjson_doc* doc = yyjson_read(reinterpret_cast<const char*>(resp.body.data()), resp.body.size(), 0);
+        yyjson_val* root = doc ? yyjson_doc_get_root(doc) : nullptr;
+        size_t idx = 0, max = 0;
+        yyjson_val* item = nullptr;
+        if (root && yyjson_is_arr(root)) {
+            yyjson_arr_foreach(root, idx, max, item) {
+                if (start + idx >= end) break;
+                yyjson_val* filesObj = yyjson_is_arr(item) ? yyjson_arr_get_first(item) : nullptr;
+                if (!filesObj || !yyjson_is_obj(filesObj)) continue; // removed or private mod
+
+                api::mod::ModDetail current;
+                current.providerKey = providerKey();
+                size_t fIdx = 0, fMax = 0;
+                yyjson_val* fKey = nullptr;
+                yyjson_val* fVal = nullptr;
+                yyjson_obj_foreach(filesObj, fIdx, fMax, fKey, fVal) {
+                    api::mod::StoreFileInfo info;
+                    info.checksum = jsonStr(fVal, "_sMd5Checksum");
+                    yyjson_val* archivedVal = yyjson_obj_get(fVal, "_bIsArchived");
+                    info.isArchived = archivedVal && yyjson_get_bool(archivedVal);
+                    current.files.push_back(std::move(info));
+                }
+                const auto& [modId, fingerprint] = installed[start + idx];
+                if (api::mod::isOutdated(current, fingerprint)) result.updatedModIds.push_back(modId);
+            }
+        }
+        if (doc) yyjson_doc_free(doc);
+    }
+
+    appLog::info("GameBanana", "Update check: " + std::to_string(result.updatedModIds.size()) + " of " + std::to_string(installed.size()) + " mod(s) outdated");
     result.success = true;
     return result;
 }

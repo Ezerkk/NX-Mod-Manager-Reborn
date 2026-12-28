@@ -643,13 +643,13 @@ void ModList::applyMetadataResult(const std::string& dirName, const std::string&
 void ModList::submitUpdateCheck() {
     if (!deviceInfo::Network::isAvailable()) return;
 
-    std::string modsJson = m_modManager.buildUpdateCheckJson();
-    if (modsJson.empty()) return;
+    auto modsByProvider = m_modManager.buildUpdateCheckJson();
+    if (modsByProvider.empty()) return;
 
     std::string gameTid = format::appIdHex(m_modManager.game().appId);
 
-    ThreadPool::instance().submit([this, gameTid = std::move(gameTid), modsJson = std::move(modsJson)](std::stop_token token) {
-        auto result = api::mod::checkModUpdates(gameTid, modsJson, token);
+    ThreadPool::instance().submit([this, gameTid = std::move(gameTid), modsByProvider = std::move(modsByProvider)](std::stop_token token) {
+        auto result = api::mod::checkModUpdates(gameTid, modsByProvider, token);
         if (token.stop_requested()) return;
         brls::sync([this, result = std::move(result), token] {
             if (token.stop_requested()) return;
@@ -1100,7 +1100,10 @@ void ModList::removeModFromList() {
     int idx = m_focusedIndex;
 
     auto onConfirm = [this, idx] {
-        m_modManager.removeModFromModList(idx);
+        if (!m_modManager.removeModFromModList(idx)) {
+            CustomDialog::show(brls::getStr("page/modList/removeModFailed"), {{brls::getStr("page/modList/ok"), [] { CustomDialog::close(); }}});
+            return;
+        }
 
         auto& game = m_gameManager.games()[m_gameIndex];
         m_gameManager.setModCount(m_gameIndex, static_cast<int>(m_modManager.mods().size()));
@@ -1191,7 +1194,10 @@ void ModList::removeLastModFromList() {
     int idx = m_focusedIndex;
 
     auto onConfirm = [this, idx] {
-        m_modManager.removeModFromModList(idx);
+        if (!m_modManager.removeModFromModList(idx)) {
+            CustomDialog::show(brls::getStr("page/modList/removeModFailed"), {{brls::getStr("page/modList/ok"), [] { CustomDialog::close(); }}});
+            return;
+        }
 
         auto& game = m_gameManager.games()[m_gameIndex];
         m_gameManager.setPendingCleanup(game.dirPath);
@@ -1333,17 +1339,20 @@ void ModList::toggleSaltyNxExclusion(std::function<void()> onDone) {
 }
 
 void ModList::openStoreModDetail() {
-    if (m_modManager.mods().empty() ||
-        m_focusedIndex >= static_cast<int>(m_modManager.mods().size()) ||
-        m_modManager.mods()[m_focusedIndex].modID < 0) {
+    const ModInfo* focused = m_focusedIndex >= 0 && m_focusedIndex < static_cast<int>(m_modManager.mods().size())
+        ? &m_modManager.mods()[m_focusedIndex] : nullptr;
+    // Cheat pages can only be found by their native ID, which old entries (before v1.2.6) did not store
+    if (!focused || focused->modID <= 0 || focused->providerKey.empty() ||
+        (focused->providerKey == "github_cheats" && focused->externalId.empty())) {
         CustomDialog::show(brls::getStr("page/modList/storeModNotListed"), {{brls::getStr("page/modList/ok"), [] { CustomDialog::close(); }}});
         return;
     }
 
-    auto& mod = m_modManager.mods()[m_focusedIndex];
+    auto& mod = *focused;
+    std::string externalId = mod.externalId.empty() ? std::to_string(mod.modID) : mod.externalId;
     auto& game = m_gameManager.games()[m_gameIndex];
     std::string tid = format::appIdHex(game.appId);
-    Page::pushPage(new StoreModDetail(mod.modID, std::to_string(mod.modID), "", tid, game.displayName, tid, m_gameManager, nullptr, &m_modManager, game.version, true, true), PageAnimType::SlideFromRight);
+    Page::pushPage(new StoreModDetail(mod.modID, externalId, mod.providerKey, tid, game.displayName, tid, m_gameManager, nullptr, &m_modManager, game.version, true, true), PageAnimType::SlideFromRight);
 }
 
 void ModList::setupLocalAddMenu() {

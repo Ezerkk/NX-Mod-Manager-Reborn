@@ -282,10 +282,18 @@ void StoreModList::onPageLoaded(api::mod::ModListResult result, std::stop_token 
         return;
     }
 
-    bool firstPage = m_manager.currentPage() == 0;
     size_t oldSize = m_manager.storeModList().size();
+    bool firstPage = oldSize == 0; // first page with something to show
     m_manager.appendPage(std::move(result));
     auto& storeMods = m_manager.storeModList();
+
+    // Every mod of the page was filtered out (PC-only): keep looking a few pages further before saying "no mods".
+    // The skeletons stay on screen meanwhile.
+    constexpr int MAX_EMPTY_PAGES = 6;
+    if (storeMods.empty() && m_manager.hasMore() && m_manager.currentPage() < MAX_EMPTY_PAGES) {
+        loadNextPage();
+        return;
+    }
     for (size_t i = oldSize; i < storeMods.size(); i++) {
         applyLocalState(storeMods[i]);
     }
@@ -335,7 +343,8 @@ void StoreModList::applyLocalState(api::mod::ModList& mod) {
     mod.downloaded = true;
 
     auto& localMod = m_localModManager->mods()[idx];
-    mod.hasUpdate = !localMod.fileCrc32.empty() && !mod.fileCrc32.empty() && localMod.fileCrc32 != mod.fileCrc32;
+    mod.hasUpdate = localMod.hasUpdate ||
+                    (!localMod.fileCrc32.empty() && !mod.fileCrc32.empty() && localMod.fileCrc32 != mod.fileCrc32);
 }
 
 void StoreModList::openDetail(size_t index) {
@@ -485,7 +494,7 @@ void StoreModList::setupFilterMenu() {
             auto& item = m_sourceMenu.addRadio(prov->displayName(), "");
             const char* provIcon = "img/menu/onlineFetch";
             if (provId == StoreProviderId::GitHubCheats) provIcon = "img/menu/cheats";
-            else if (provId == StoreProviderId::CucholixMods || provId == StoreProviderId::TheBoy181Mods) provIcon = "img/menu/type";
+            else if (provId != StoreProviderId::GameBanana && provId != StoreProviderId::Stub) provIcon = "img/menu/type";
             item.setIcon(format::themedIconPath(provIcon));
             item.setSelected([provId] { return StoreProviderRegistry::instance().activeProvider()->id() == provId; });
             item.onSelected([this, provId] {

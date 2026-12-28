@@ -55,6 +55,31 @@ std::string arcropolisDisabledPath(const std::string& path) {
     return path.substr(0, slash + 1) + "." + path.substr(slash + 1);
 }
 
+// Entries saved before v1.2.6 have no provider: recognise the source from the link stored with the mod.
+// Returns empty when it cannot be told (a wrong guess would open some unrelated mod's store page).
+std::string inferProviderKey(const std::string& authorLink) {
+    if (authorLink.find("gamebanana.com") != std::string::npos) return "gamebanana";
+    if (authorLink.find("github.com/cucholix/") != std::string::npos) return "github_cucholix";
+    if (authorLink.find("github.com/theboy181/") != std::string::npos) return "github_theboy181";
+    if (authorLink.find("switch-cheats-db") != std::string::npos || authorLink.find("nx-cheats-db") != std::string::npos) return "github_cheats";
+    return "";
+}
+
+void writeStoreModJson(JsonFile& json, const ModInfo& info) {
+    json.setString(info.dirName, "displayName", info.displayName);
+    json.setString(info.dirName, "type", info.type);
+    json.setString(info.dirName, "description", info.description);
+    json.setString(info.dirName, "modVersion", info.modVersion);
+    json.setString(info.dirName, "gameVersion", info.gameVersion);
+    json.setString(info.dirName, "author", info.author);
+    json.setString(info.dirName, "authorLink", info.authorLink);
+    json.setString(info.dirName, "size", info.size);
+    json.setString(info.dirName, "modID", std::to_string(info.modID));
+    json.setString(info.dirName, "fileCrc32", info.fileCrc32);
+    json.setString(info.dirName, "providerKey", info.providerKey);
+    json.setString(info.dirName, "externalId", info.externalId);
+}
+
 } // namespace
 
 std::vector<ModInstaller::targets::ManagedTarget> ModManager::collectAllManagedTargets() {
@@ -106,6 +131,9 @@ ModManager::ModManager(const GameInfo& game)
             info.modID = (endPtr && endPtr != modIdStr.c_str()) ? static_cast<int>(parsedId) : -1;
         }
         info.fileCrc32   = m_modJson.getString(dirName, "fileCrc32");
+        info.externalId  = m_modJson.getString(dirName, "externalId");
+        info.providerKey = m_modJson.getString(dirName, "providerKey");
+        if (info.providerKey.empty() && info.modID > 0) info.providerKey = inferProviderKey(info.authorLink);
         info.dirName     = dirName;
         info.gameVersion = m_modJson.getString(dirName, "gameVersion");
         if (info.isInstalled) hasInstalledMod = true;
@@ -544,17 +572,15 @@ void ModManager::setFileCrc32(int index, const std::string& crc32) {
     m_modJson.setString(m_mods[index].dirName, "fileCrc32", crc32);
 }
 
-std::string ModManager::buildUpdateCheckJson() const {
-    std::string json = "{";
-    bool first = true;
+std::map<std::string, std::string> ModManager::buildUpdateCheckJson() const {
+    std::map<std::string, std::string> byProvider;
     for (const auto& mod : m_mods) {
-        if (mod.modID <= 0 || mod.fileCrc32.empty()) continue;
-        if (!first) json += ",";
-        json += "\"" + std::to_string(mod.modID) + "\":\"" + mod.fileCrc32 + "\"";
-        first = false;
+        if (mod.modID <= 0 || mod.fileCrc32.empty() || mod.providerKey.empty()) continue;
+        std::string& json = byProvider[mod.providerKey];
+        json += (json.empty() ? "{\"" : ",\"") + std::to_string(mod.modID) + "\":\"" + mod.fileCrc32 + "\"";
     }
-    json += "}";
-    return first ? "" : json;
+    for (auto& [key, json] : byProvider) json += "}";
+    return byProvider;
 }
 
 void ModManager::saveJson() {
@@ -565,41 +591,31 @@ void ModManager::addModFromStore(ModInfo info) {
     info.isPending         = false;
     info.isMetadataPending = false;
 
-    m_modJson.setString(info.dirName, "displayName", info.displayName);
-    m_modJson.setString(info.dirName, "type", info.type);
-    m_modJson.setString(info.dirName, "description", info.description);
-    m_modJson.setString(info.dirName, "modVersion", info.modVersion);
-    m_modJson.setString(info.dirName, "gameVersion", info.gameVersion);
-    m_modJson.setString(info.dirName, "author", info.author);
-    m_modJson.setString(info.dirName, "authorLink", info.authorLink);
-    m_modJson.setString(info.dirName, "size", info.size);
-    m_modJson.setString(info.dirName, "modID", std::to_string(info.modID));
-    m_modJson.setString(info.dirName, "fileCrc32", info.fileCrc32);
+    writeStoreModJson(m_modJson, info);
     m_modJson.save();
 
     m_mods.push_back(std::move(info));
 }
 
 bool ModManager::updateModFromStore(int index, ModInfo info, const std::string& stagedPath, bool isZip) {
-    auto& old = m_mods[index];
+    const auto& old = m_mods[index];
     const std::string dirName = old.dirName;
     const std::string modDir = old.path;
 
-    if (isZip) {
-        auto zipFiles = fs::listSubFiles(modDir, config::modFileExts);
-        std::string zipName = zipFiles.empty() ? dirName + ".zip" : zipFiles[0];
-        std::string zipPath = modDir + "/" + zipName;
+    // Keep the current version until the new one is in place. The backup goes to the transfer folder, so even a
+    // power cut halfway leaves it where "add local mod" can bring it back.
+    fs::ensureDir(config::transitDir);
+    const std::string backupDir = fs::ensureUniqueDirPath(std::string(config::transitDir) + dirName + "_old");
+    if (!fs::moveDir(modDir, backupDir)) return false;
 
-        if (!old.isZip) fs::removeDirContents(modDir);
-        else if (fs::fileExists(zipPath)) fs::deleteFile(zipPath);
-        if (!fs::moveFile(stagedPath, zipPath)) return false;
-    } else {
+    bool placed = isZip ? (fs::ensureDir(modDir) && fs::moveFile(stagedPath, modDir + "/" + dirName + ".zip"))
+                        : fs::moveDir(stagedPath, modDir);
+    if (!placed) {
         fs::removeDirAll(modDir);
-        if (!fs::moveDir(stagedPath, modDir)) {
-            fs::ensureDir(modDir);
-            return false;
-        }
+        fs::moveDir(backupDir, modDir);
+        return false;
     }
+    fs::removeDirAll(backupDir);
 
     info.dirName = dirName;
     info.path = modDir;
@@ -609,16 +625,7 @@ bool ModManager::updateModFromStore(int index, ModInfo info, const std::string& 
     info.isPending         = false;
     info.isMetadataPending = false;
 
-    m_modJson.setString(info.dirName, "displayName", info.displayName);
-    m_modJson.setString(info.dirName, "type", info.type);
-    m_modJson.setString(info.dirName, "description", info.description);
-    m_modJson.setString(info.dirName, "modVersion", info.modVersion);
-    m_modJson.setString(info.dirName, "gameVersion", info.gameVersion);
-    m_modJson.setString(info.dirName, "author", info.author);
-    m_modJson.setString(info.dirName, "authorLink", info.authorLink);
-    m_modJson.setString(info.dirName, "size", info.size);
-    m_modJson.setString(info.dirName, "modID", std::to_string(info.modID));
-    m_modJson.setString(info.dirName, "fileCrc32", info.fileCrc32);
+    writeStoreModJson(m_modJson, info);
     m_modJson.setBool(info.dirName, "installed", false);
     m_modJson.save();
 
@@ -643,17 +650,18 @@ int ModManager::findByModID(int modID) const {
     return -1;
 }
 
-void ModManager::removeModFromModList(int idx) {
+bool ModManager::removeModFromModList(int idx) {
     auto& mod = m_mods[idx];
 
     fs::ensureDir(config::transitDir);
     std::string dest = fs::ensureUniqueDirPath(std::string(config::transitDir) + mod.dirName);
-    fs::moveDir(mod.path, dest);
+    if (!fs::moveDir(mod.path, dest)) return false;
 
     m_modJson.removeRootKey(mod.dirName);
     m_modJson.save();
 
     m_mods.erase(m_mods.begin() + idx);
+    return true;
 }
 
 void ModManager::deleteModFromModList(int idx) {

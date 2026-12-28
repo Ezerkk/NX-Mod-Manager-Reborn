@@ -336,7 +336,13 @@ void Home::removeGame() {
 
     auto onConfirmDelete = [this, idx] {
         int iconId = m_gameManager.games()[idx].iconId;
-        if (m_gameManager.removeGame(idx) && iconId > 0) brls::TextureCache::instance().removeCache(iconId);
+        bool moveFailed = false;
+        if (m_gameManager.removeGame(idx, &moveFailed) && iconId > 0) brls::TextureCache::instance().removeCache(iconId);
+        if (moveFailed) {
+            m_grid->deferReload(idx);
+            CustomDialog::show(brls::getStr("page/modList/removeModFailed"), {{brls::getStr("page/home/ok"), [] { CustomDialog::close(); }}});
+            return;
+        }
         if (m_gameManager.games().empty()) {
             showEmptyHint();
         } else {

@@ -113,9 +113,9 @@ size_t ZipReader::read(void* buf, size_t bufSize) {
     return mz_zip_reader_extract_iter_read(m_iter, buf, bufSize);
 }
 
-void ZipReader::endRead() {
-    if (m_iter) {
-        mz_zip_reader_extract_iter_free(m_iter);
-        m_iter = nullptr;
-    }
+bool ZipReader::endRead() {
+    if (!m_iter) return false;
+    bool intact = mz_zip_reader_extract_iter_free(m_iter);
+    m_iter = nullptr;
+    return intact;
 }

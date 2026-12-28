@@ -175,7 +175,7 @@ void StoreGameList::setupFilterMenu() {
             auto& item = m_sourceMenu.addRadio(prov->displayName(), "");
             const char* provIcon = "img/menu/onlineFetch";
             if (provId == StoreProviderId::GitHubCheats) provIcon = "img/menu/cheats";
-            else if (provId == StoreProviderId::CucholixMods || provId == StoreProviderId::TheBoy181Mods) provIcon = "img/menu/type";
+            else if (provId != StoreProviderId::GameBanana && provId != StoreProviderId::Stub) provIcon = "img/menu/type";
             item.setIcon(format::themedIconPath(provIcon));
             item.setSelected([provId] { return StoreProviderRegistry::instance().activeProvider()->id() == provId; });
             item.onSelected([this, provId] {

@@ -11,7 +11,9 @@
 
 #include <borealis/core/i18n.hpp>
 #include <cstdio>
+#include <mbedtls/md5.h>
 #include <switch.h>
+#include <vector>
 
 namespace api::utils {
 
@@ -90,6 +92,7 @@ http::Response downloadToFile(const std::string& url, const std::string& path, s
         FILE* fp = nullptr;
         bool fileOpened = false;
         bool resumedThisAttempt = false;
+        bool writeFailed = false;
         int64_t writtenThisAttempt = 0;
         int64_t attemptResumeOffset = existingBytes;
 
@@ -125,21 +128,38 @@ http::Response downloadToFile(const std::string& url, const std::string& path, s
                     resumedThisAttempt = false;
                     fp = std::fopen(path.c_str(), "wb");
                 }
-                if (!fp) return false;
+                if (!fp) {
+                    writeFailed = true;
+                    return false;
+                }
                 std::setvbuf(fp, nullptr, _IOFBF, 128 * 1024);
                 fileOpened = true;
             }
 
             if (size == 0) return true;
-            if (std::fwrite(data, 1, size, fp) != size) return false;
+            if (std::fwrite(data, 1, size, fp) != size) {
+                writeFailed = true;
+                return false;
+            }
             writtenThisAttempt += static_cast<int64_t>(size);
             return true;
         });
 
         if (fp) {
-            std::fflush(fp);
-            std::fclose(fp);
+            // The last buffered bytes only reach the card here: a full SD would otherwise look like a good download
+            if (std::fflush(fp) != 0) writeFailed = true;
+            if (std::fclose(fp) != 0) writeFailed = true;
             fp = nullptr;
+        }
+
+        if (writeFailed && !response.cancelled && !token.stop_requested()) {
+            // Downloading again cannot fix a full or read-only card
+            appLog::error("Download", "Could not write to the SD card (disk full?): " + path);
+            std::remove(path.c_str());
+            response.writeFailed = true;
+            if (response.networkCode == 0) response.networkCode = 23; // CURLE_WRITE_ERROR, so isOk() is false
+            response.error = brls::getStr("other/api/saveFailed");
+            return response;
         }
 
         if (isOk(response)) {
@@ -193,6 +213,42 @@ http::Response downloadToFile(const std::string& url, const std::string& path, s
     }
 
     return response;
+}
+
+std::string md5OfFile(const std::string& path, std::stop_token token) {
+    fs::FileReader reader;
+    if (reader.open(path) != 0) return "";
+
+    mbedtls_md5_context ctx;
+    mbedtls_md5_init(&ctx);
+    bool ok = mbedtls_md5_starts(&ctx) == 0;
+    std::vector<uint8_t> buf(512 * 1024);
+    int64_t total = 0;
+    while (ok && total < reader.size()) {
+        if (token.stop_requested()) {
+            ok = false;
+            break;
+        }
+        size_t n = reader.read(buf.data(), buf.size());
+        if (n == 0) {
+            ok = false; // read error before the end of the file
+            break;
+        }
+        ok = mbedtls_md5_update(&ctx, buf.data(), n) == 0;
+        total += static_cast<int64_t>(n);
+    }
+    unsigned char digest[16] = {};
+    ok = ok && mbedtls_md5_finish(&ctx, digest) == 0;
+    mbedtls_md5_free(&ctx);
+    if (!ok) return "";
+
+    static const char* kHex = "0123456789abcdef";
+    std::string hex;
+    for (unsigned char c : digest) {
+        hex.push_back(kHex[c >> 4]);
+        hex.push_back(kHex[c & 0x0F]);
+    }
+    return hex;
 }
 
 void addHeader(std::vector<http::Header>& headers, const std::string& name, const std::string& value) {

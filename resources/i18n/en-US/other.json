@@ -26,7 +26,9 @@
         "parseError": "Data parsing failed!",
         "gameNotFound": "Game not found!",
         "modDownloadRateLimit": "Due to limited server resources, downloads are restricted to once every 30 seconds, with a maximum of 20 mods per hour. We appreciate your understanding.",
-        "modDownloadFailed": "Download failed!"
+        "modDownloadFailed": "Download failed!",
+        "saveFailed": "Could not save to the SD card. Check the free space.",
+        "fileCorrupted": "The downloaded file is corrupted (checksum mismatch). Try again."
     },
     "format": {
         "seconds": "{} sec",

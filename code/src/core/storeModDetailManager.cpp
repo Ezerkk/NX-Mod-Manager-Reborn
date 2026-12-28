@@ -39,7 +39,9 @@ ModInfo StoreModDetailManager::buildDownloadedModInfo(std::string modDirName, st
     }
     info.size        = bytes > 0 ? format::fileSize(bytes) : "";
     info.modID       = m_detail.modId;
-    info.fileCrc32   = m_detail.fileCrc32;
+    info.fileCrc32   = api::mod::fileFingerprint(m_detail, m_selectedFileIndex);
+    info.providerKey = m_detail.providerKey;
+    info.externalId  = m_detail.externalId;
     info.isInstalled = false;
     info.hasUpdate   = false;
     info.isZip       = isZip;
@@ -48,28 +50,29 @@ ModInfo StoreModDetailManager::buildDownloadedModInfo(std::string modDirName, st
     return info;
 }
 
-ModInfo StoreModDetailManager::createDownloadedMod(const std::string& gameDir, std::string modDirName, const std::string& stagedPath, bool isZip) {
+bool StoreModDetailManager::createDownloadedMod(const std::string& gameDir, std::string modDirName, const std::string& stagedPath, bool isZip, ModInfo& out) {
     std::string modDir = fs::ensureUniqueDirPath(gameDir + "/" + modDirName);
     modDirName = modDir.substr(modDir.rfind('/') + 1);
 
     if (isZip) {
-        fs::ensureDir(modDir);
-        if (!fs::moveFile(stagedPath, modDir + "/" + modDirName + ".zip")) {
+        if (!fs::ensureDir(modDir) || !fs::moveFile(stagedPath, modDir + "/" + modDirName + ".zip")) {
             fs::deleteFile(stagedPath);
+            fs::deleteEmptyDir(modDir);
+            return false;
         }
-    } else {
-        if (!fs::moveDir(stagedPath, modDir)) {
-            fs::removeDirAll(stagedPath);
-            fs::ensureDir(modDir);
-        }
+    } else if (!fs::moveDir(stagedPath, modDir)) {
+        fs::removeDirAll(stagedPath);
+        return false;
     }
 
     m_detail.downloaded = true;
-    return buildDownloadedModInfo(std::move(modDirName), std::move(modDir), isZip);
+    out = buildDownloadedModInfo(std::move(modDirName), std::move(modDir), isZip);
+    return true;
 }
 
-ModInfo StoreModDetailManager::saveDownloadedMod(const std::string& gameDir, std::string modDirName, const std::string& stagedPath, bool isZip) {
-    ModInfo info = createDownloadedMod(gameDir, std::move(modDirName), stagedPath, isZip);
+bool StoreModDetailManager::saveDownloadedMod(const std::string& gameDir, std::string modDirName, const std::string& stagedPath, bool isZip) {
+    ModInfo info;
+    if (!createDownloadedMod(gameDir, std::move(modDirName), stagedPath, isZip, info)) return false;
 
     JsonFile modJson;
     modJson.load(gameDir + config::modInfoFile);
@@ -83,7 +86,9 @@ ModInfo StoreModDetailManager::saveDownloadedMod(const std::string& gameDir, std
     modJson.setString(info.dirName, "size", info.size);
     modJson.setString(info.dirName, "modID", std::to_string(info.modID));
     modJson.setString(info.dirName, "fileCrc32", info.fileCrc32);
+    modJson.setString(info.dirName, "providerKey", info.providerKey);
+    modJson.setString(info.dirName, "externalId", info.externalId);
     modJson.save();
 
-    return info;
+    return true;
 }

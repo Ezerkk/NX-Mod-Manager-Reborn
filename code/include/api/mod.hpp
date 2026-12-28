@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <stop_token>
 #include <string>
 #include <vector>
@@ -36,6 +37,7 @@ struct StoreFileInfo {
     bool isCheatPack = false;     // True for multi-Build-ID cheat packs written directly into cheats/
     bool isRawPchtxt = false;     // True for direct .pchtxt patch files (auto-converted to IPS on install)
     bool isRawIps = false;        // True for direct .ips patch files (wrapped into exefs_patches/ on install)
+    bool isArchived = false;      // Superseded by a newer upload (GameBanana keeps old files listed)
     std::string buildId;          // Build ID for cheat .txt files (16 hex chars)
     std::vector<std::string> multiPartUrls; // Ordered URLs for multi-volume archives (.part01.rar, .part02.rar, ...)
 
@@ -136,7 +138,22 @@ struct ScreenshotResult : api::ApiResult {
     std::vector<uint8_t> data; // Raw JPEG/PNG/WebP bytes
 };
 
-/** @brief Check whether any installed store mods have updates via active provider */
-ModUpdateCheckResult checkModUpdates(const std::string& gameTid, const std::string& modsJson, std::stop_token token = {});
+/**
+ * @brief Check whether any installed store mods have updates, asking each mod's own provider
+ * @param modsByProvider providerKey -> JSON {"<modId>":"<fingerprint>",...}
+ */
+ModUpdateCheckResult checkModUpdates(const std::string& gameTid, const std::map<std::string, std::string>& modsByProvider, std::stop_token token = {});
+
+/** @brief Parse the {"<modId>":"<fingerprint>"} JSON handed to IModStoreProvider::checkModUpdates */
+std::map<int, std::string> parseUpdateCheckJson(const std::string& modsJson);
+
+/**
+ * @brief Whether a downloaded mod is outdated compared with its current store page
+ * @param savedFingerprint Fingerprint stored when the mod was downloaded
+ */
+bool isOutdated(const ModDetail& detail, const std::string& savedFingerprint);
+
+/** @brief Fingerprint to store for the file the user picked */
+std::string fileFingerprint(const ModDetail& detail, size_t fileIndex);
 
 } // namespace api::mod

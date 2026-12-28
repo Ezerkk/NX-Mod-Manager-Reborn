@@ -234,8 +234,7 @@ std::string extractAttribution(yyjson_val* root) {
             out += v;
         }
     }
-    if (out.size() > 1200) out = out.substr(0, 1200) + "...";
-    return out;
+    return format::truncateUtf8(out, 1200);
 }
 
 std::string formatSwitchUpdateVersion(const std::string& rawVerKey, bool isLatest) {

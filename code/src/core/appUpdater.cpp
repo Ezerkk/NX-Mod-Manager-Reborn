@@ -41,8 +41,8 @@ bool copyFileFallback(const std::string& src, const std::string& dst) {
             break;
         }
     }
-    std::fflush(out);
-    std::fclose(out);
+    if (std::fflush(out) != 0) ok = false;
+    if (std::fclose(out) != 0) ok = false;
     std::fclose(in);
     if (!ok) std::remove(dst.c_str());
     return ok;

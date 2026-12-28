@@ -4,6 +4,8 @@
  * Supports:
  *  - cucholix/NX-IPS-romfs-compilation (MIT License)
  *  - theboy181/switch-ptchtxt-mods
+ *  - Kenji-NX/switch-pchtxt-mods
+ *  - StevensND/switch-port-mods and StevensND/ue4-emuswitch-60fps
  *
  * Zero C++ exceptions, ETag + SD disk tree cache, RFC 3986 URL encoding for
  * raw.githubusercontent.com downloads, and strict RAM caps for Nintendo Switch
@@ -13,6 +15,7 @@
 #include "store/githubSwitchModsProvider.hpp"
 #include "api/utils.hpp"
 #include "common/config.hpp"
+#include "store/patchRepoPath.hpp"
 #include "store/tidMap.hpp"
 #include "utils/appLog.hpp"
 #include "utils/format.hpp"
@@ -38,6 +41,44 @@ constexpr size_t MAX_DESC_TEXT_BYTES = 64 * 1024;        // 64 KB RAM cap for de
 constexpr size_t MAX_DESC_CACHE_ITEMS = 8;
 constexpr size_t DOWNLOAD_IO_BUFFER_BYTES = 64 * 1024;
 constexpr auto TREE_REFRESH_INTERVAL = std::chrono::minutes(15); // Auto-revalidate upstream repo tree via ETag (0 quota on 304)
+
+/** @brief Everything that differs between the GitHub sources */
+struct SourceInfo {
+    const char* key;         // Provider key saved with downloaded mods; also prefixes their IDs, so never rename it
+    const char* nameKey;     // i18n key of the display name
+    const char* repo;
+    const char* branch;
+    const char* url;
+    const char* cacheName;   // SD cache file stem
+    const char* idPrefix;
+    const char* author;
+    const char* gameListTag;
+};
+
+const SourceInfo& sourceInfo(StoreProviderId id) {
+    static const SourceInfo cucholix = {
+        "github_cucholix", "page/storeGameList/sourceCucholix", config::cucholixRepo, config::cucholixBranch,
+        config::cucholixGithubUrl, "cucholix_tree", "cucholix", "cucholix & Community", "cucholix (MIT)"};
+    static const SourceInfo theboy181 = {
+        "github_theboy181", "page/storeGameList/sourceTheBoy181", config::theboy181Repo, config::theboy181Branch,
+        config::theboy181GithubUrl, "theboy181_tree", "theboy181", "theboy181", "theboy181"};
+    static const SourceInfo kenjiNx = {
+        "github_kenjinx", "page/storeGameList/sourceKenjiNx", config::kenjiNxRepo, config::kenjiNxBranch,
+        config::kenjiNxGithubUrl, "kenjinx_tree", "kenjinx", "KeatonTheBot", "KeatonTheBot"};
+    static const SourceInfo stevensNd = {
+        "github_stevensnd", "page/storeGameList/sourceStevensNd", config::stevensNdRepo, config::stevensNdBranch,
+        config::stevensNdGithubUrl, "stevensnd_tree", "stevensnd", "StevensND", "StevensND"};
+    static const SourceInfo stevensNdUnreal = {
+        "github_stevensnd_ue", "page/storeGameList/sourceStevensNdUnreal", config::stevensNdUnrealRepo, config::stevensNdUnrealBranch,
+        config::stevensNdUnrealGithubUrl, "stevensnd_ue_tree", "stevensnd_ue", "StevensND", "StevensND"};
+    switch (id) {
+        case StoreProviderId::CucholixMods: return cucholix;
+        case StoreProviderId::KenjiNxMods: return kenjiNx;
+        case StoreProviderId::StevensNdMods: return stevensNd;
+        case StoreProviderId::StevensNdUnrealMods: return stevensNdUnreal;
+        default: return theboy181;
+    }
+}
 
 std::string toUpperCopy(const std::string& s) {
     std::string out = s;
@@ -119,7 +160,10 @@ bool isValidHexTid16(const std::string& s) {
     return true;
 }
 
-std::string stripTidBrackets(const std::string& seg) {
+std::string stripTidBrackets(std::string seg) {
+    // Some repo folders carry stray spaces: "[01007820196A6000] "
+    while (!seg.empty() && seg.back() == ' ') seg.pop_back();
+    while (!seg.empty() && seg.front() == ' ') seg.erase(0, 1);
     if (seg.size() == 18 && seg.front() == '[' && seg.back() == ']') {
         return toUpperCopy(seg.substr(1, 16));
     }
@@ -191,6 +235,30 @@ std::string trimCopy(const std::string& s) {
     size_t end = s.size();
     while (end > start && std::isspace(static_cast<unsigned char>(s[end - 1]))) end--;
     return s.substr(start, end - start);
+}
+
+/** @brief Natural order ("1.10" after "1.9"): <0, 0 or >0 */
+int compareVersions(const std::string& a, const std::string& b) {
+    auto isDigit = [](char c) { return c >= '0' && c <= '9'; };
+    size_t i = 0, j = 0;
+    while (i < a.size() && j < b.size()) {
+        if (isDigit(a[i]) && isDigit(b[j])) {
+            while (i < a.size() && a[i] == '0') i++;
+            while (j < b.size() && b[j] == '0') j++;
+            size_t si = i, sj = j;
+            while (i < a.size() && isDigit(a[i])) i++;
+            while (j < b.size() && isDigit(b[j])) j++;
+            if (i - si != j - sj) return (i - si) < (j - sj) ? -1 : 1;
+            int c = a.compare(si, i - si, b, sj, j - sj);
+            if (c != 0) return c;
+        } else {
+            if (a[i] != b[j]) return static_cast<unsigned char>(a[i]) < static_cast<unsigned char>(b[j]) ? -1 : 1;
+            i++;
+            j++;
+        }
+    }
+    if (i < a.size()) return 1;
+    return j < b.size() ? -1 : 0;
 }
 
 /** @brief Parse multi-volume RAR suffix ".part01.rar" / ".part1.rar"; returns part number (>0) and stem */
@@ -310,18 +378,22 @@ ParsedCucholixDesc parseCucholixDescription(const std::string& text) {
     return out;
 }
 
-/** @brief Classify a theboy181 patch name into local modType + display category */
-void classifyTheBoy181Mod(const std::string& modName, std::string& outType, std::string& outCategory) {
+/** @brief Classify a patch name into local modType + display category */
+void classifyPatch(const std::string& modName, std::string& outType, std::string& outCategory) {
     std::string low = toLowerCopy(modName);
+    static const char* kRatios[] = {"21'9", "21.9", "21-9", "21`9", "219", "32'9", "32.9", "16'10", "16.10", "ultrawide", "aspect"};
+    bool aspect = std::any_of(std::begin(kRatios), std::end(kRatios), [&](const char* r) { return low.find(r) != std::string::npos; });
     if (low.find("fps") != std::string::npos) {
         outType = "performance";
         outCategory = "FPS Patch";
-    } else if (low.find("21") != std::string::npos || low.find("ultrawide") != std::string::npos ||
-               low.find("aspect") != std::string::npos || low.find("16'10") != std::string::npos) {
+    } else if (aspect) {
         outType = "graphics";
         outCategory = "Aspect / Ultrawide";
     } else if (low.find("1080") != std::string::npos || low.find("4k") != std::string::npos ||
-               low.find("2k") != std::string::npos || low.find("900p") != std::string::npos ||
+               low.find("2k") != std::string::npos || low.find("5k") != std::string::npos ||
+               low.find("8k") != std::string::npos || low.find("1440") != std::string::npos ||
+               low.find("1620") != std::string::npos || low.find("2160") != std::string::npos ||
+               low.find("1800") != std::string::npos || low.find("900p") != std::string::npos ||
                low.find("720p") != std::string::npos || low.find("resolution") != std::string::npos ||
                low.find("scaling") != std::string::npos || low.find("quality") != std::string::npos) {
         outType = "graphics";
@@ -336,6 +408,35 @@ void classifyTheBoy181Mod(const std::string& modName, std::string& outType, std:
         outType = "other";
         outCategory = "Switch Patch";
     }
+}
+
+/** @brief theboy181 layout: <GameName>/[<TID>]/<Version>/<FileName> */
+PatchRepoPath parseTheBoy181Path(const std::string& relPath) {
+    PatchRepoPath p;
+    std::vector<std::string> segs;
+    size_t pos = 0;
+    while (pos <= relPath.size()) {
+        size_t sl = relPath.find('/', pos);
+        if (sl == std::string::npos) {
+            segs.push_back(relPath.substr(pos));
+            break;
+        }
+        segs.push_back(relPath.substr(pos, sl - pos));
+        pos = sl + 1;
+    }
+    if (segs.size() < 4) return p;
+
+    p.tid = stripTidBrackets(segs[1]);
+    const std::string& fileName = segs.back();
+    if (!isValidHexTid16(p.tid) || fileName.empty() || fileName == "...") return p;
+    if (!endsWithIgnoreCase(fileName, ".pchtxt") && !endsWithIgnoreCase(fileName, ".rar") &&
+        !endsWithIgnoreCase(fileName, ".zip") && !endsWithIgnoreCase(fileName, ".7z")) return p;
+
+    p.gameName = segs[0];
+    p.gameVersion = segs[2];
+    p.modName = fileName.substr(0, fileName.rfind('.'));
+    p.valid = true;
+    return p;
 }
 
 struct DownloadFileWriter {
@@ -354,40 +455,31 @@ GitHubSwitchModsProvider::GitHubSwitchModsProvider(StoreProviderId providerId)
 }
 
 std::string GitHubSwitchModsProvider::providerKey() const {
-    return (m_providerId == StoreProviderId::CucholixMods) ? "github_cucholix" : "github_theboy181";
+    return sourceInfo(m_providerId).key;
 }
 
 std::string GitHubSwitchModsProvider::displayName() const {
-    if (m_providerId == StoreProviderId::CucholixMods) {
-        return brls::getStr("page/storeGameList/sourceCucholix");
-    }
-    return brls::getStr("page/storeGameList/sourceTheBoy181");
+    return brls::getStr(sourceInfo(m_providerId).nameKey);
 }
 
 bool GitHubSwitchModsProvider::supportsCategories() const {
-    return m_providerId == StoreProviderId::TheBoy181Mods;
+    return m_providerId != StoreProviderId::CucholixMods;
 }
 
 std::string GitHubSwitchModsProvider::repoSlug() const {
-    return (m_providerId == StoreProviderId::CucholixMods)
-        ? std::string(config::cucholixRepo)
-        : std::string(config::theboy181Repo);
+    return sourceInfo(m_providerId).repo;
 }
 
 std::string GitHubSwitchModsProvider::repoBranch() const {
-    return (m_providerId == StoreProviderId::CucholixMods)
-        ? std::string(config::cucholixBranch)
-        : std::string(config::theboy181Branch);
+    return sourceInfo(m_providerId).branch;
 }
 
 std::string GitHubSwitchModsProvider::treeCachePath() const {
-    return std::string(config::modShopDir) +
-        ((m_providerId == StoreProviderId::CucholixMods) ? "cucholix_tree.json" : "theboy181_tree.json");
+    return std::string(config::modShopDir) + sourceInfo(m_providerId).cacheName + ".json";
 }
 
 std::string GitHubSwitchModsProvider::etagCachePath() const {
-    return std::string(config::modShopDir) +
-        ((m_providerId == StoreProviderId::CucholixMods) ? "cucholix_tree.etag" : "theboy181_tree.etag");
+    return std::string(config::modShopDir) + sourceInfo(m_providerId).cacheName + ".etag";
 }
 
 void GitHubSwitchModsProvider::refreshCatalog() {
@@ -495,6 +587,12 @@ void GitHubSwitchModsProvider::syncRemoteCucholixTidMap(std::stop_token token, b
     }
 }
 
+bool GitHubSwitchModsProvider::needsInstalledTidsLocked(const std::vector<uint64_t>& installedTids) const {
+    // Cucholix folders are matched against the installed titles. The update check and the mod detail page can load the
+    // index before the game list provides them, so the first real list has to rebuild it.
+    return m_providerId == StoreProviderId::CucholixMods && !installedTids.empty() && m_lastInstalledTids.empty();
+}
+
 bool GitHubSwitchModsProvider::ensureIndexLoaded(
     const std::vector<uint64_t>& installedTids,
     std::stop_token token,
@@ -504,7 +602,7 @@ bool GitHubSwitchModsProvider::ensureIndexLoaded(
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         auto now = std::chrono::steady_clock::now();
-        if (m_indexLoaded && !m_forceIndexRefresh && (now - m_lastIndexCheck) < TREE_REFRESH_INTERVAL) {
+        if (m_indexLoaded && !m_forceIndexRefresh && !needsInstalledTidsLocked(installedTids) && (now - m_lastIndexCheck) < TREE_REFRESH_INTERVAL) {
             return true;
         }
     }
@@ -521,9 +619,9 @@ bool GitHubSwitchModsProvider::ensureIndexLoaded(
     bool forceRefresh = false;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        alreadyLoaded = m_indexLoaded;
+        alreadyLoaded = m_indexLoaded && !needsInstalledTidsLocked(installedTids);
         forceRefresh = m_forceIndexRefresh;
-        if (m_indexLoaded && !m_forceIndexRefresh && (now - m_lastIndexCheck) < TREE_REFRESH_INTERVAL) {
+        if (m_indexLoaded && !m_forceIndexRefresh && !needsInstalledTidsLocked(installedTids) && (now - m_lastIndexCheck) < TREE_REFRESH_INTERVAL) {
             return true;
         }
     }
@@ -556,6 +654,7 @@ bool GitHubSwitchModsProvider::ensureIndexLoaded(
     }
 
     std::string body;
+    std::string newEtag;
     bool overflow = false;
     auto resp = http::requestStream(req, [&](const uint8_t* data, size_t size) -> bool {
         if (body.size() + size > MAX_TREE_JSON_BYTES) {
@@ -575,12 +674,7 @@ bool GitHubSwitchModsProvider::ensureIndexLoaded(
     if (!overflow && api::utils::isOk(resp) && !body.empty()) {
         jsonPtr = body.data();
         jsonLen = body.size();
-        fs::ensureDir(config::modShopDir);
-        fs::writeFile(treeCachePath(), body.data(), body.size());
-        std::string newEtag = trimCopy(getResponseHeader(resp, "etag"));
-        if (!newEtag.empty()) {
-            fs::writeFile(etagCachePath(), newEtag.data(), newEtag.size());
-        }
+        newEtag = trimCopy(getResponseHeader(resp, "etag"));
         appLog::info("GitHubMods", "Fetched fresh tree for " + repoSlug() + " (" + std::to_string(body.size()) + " bytes)");
     } else if (resp.statusCode == 304 && !cachedTreeBytes.empty()) {
         appLog::info("GitHubMods", "Tree for " + repoSlug() + " up to date (HTTP 304)");
@@ -606,12 +700,27 @@ bool GitHubSwitchModsProvider::ensureIndexLoaded(
 
     std::lock_guard<std::mutex> lock(m_mutex);
     if (needsReparse) {
-        if (!parseTreeLocked(jsonPtr, jsonLen, installedTids)) {
+        // The mod list and detail pages do not know the installed titles: reuse the ones the game list gave us
+        if (!installedTids.empty()) m_lastInstalledTids = installedTids;
+        if (!parseTreeLocked(jsonPtr, jsonLen, m_lastInstalledTids)) {
+            // A damaged cache with a valid ETag would answer "304 not modified" forever: start clean next time
+            fs::deleteFile(etagCachePath());
+            fs::deleteFile(treeCachePath());
             outError = api::utils::getParseErrorMessage();
             appLog::error("GitHubMods", "Tree parse failed for " + repoSlug());
             return false;
         }
         m_indexLoaded = true;
+        if (!body.empty() && jsonPtr == body.data()) {
+            // Save the ETag only when the tree it describes is safely on the card
+            fs::deleteFile(etagCachePath());
+            fs::ensureDir(config::modShopDir);
+            if (fs::writeFile(treeCachePath(), body.data(), body.size()) == 0) {
+                if (!newEtag.empty()) fs::writeFile(etagCachePath(), newEtag.data(), newEtag.size());
+            } else {
+                fs::deleteFile(treeCachePath());
+            }
+        }
     }
     m_forceIndexRefresh = false;
     m_lastIndexCheck = std::chrono::steady_clock::now();
@@ -626,7 +735,7 @@ bool GitHubSwitchModsProvider::parseTreeLocked(
     if (m_providerId == StoreProviderId::CucholixMods) {
         return parseCucholixTreeLocked(jsonData, jsonSize, installedTids);
     }
-    return parseTheBoy181TreeLocked(jsonData, jsonSize);
+    return parsePatchTreeLocked(jsonData, jsonSize);
 }
 
 bool GitHubSwitchModsProvider::parseCucholixTreeLocked(
@@ -918,7 +1027,7 @@ bool GitHubSwitchModsProvider::parseCucholixTreeLocked(
     return !m_games.empty();
 }
 
-bool GitHubSwitchModsProvider::parseTheBoy181TreeLocked(const char* jsonData, size_t jsonSize) {
+bool GitHubSwitchModsProvider::parsePatchTreeLocked(const char* jsonData, size_t jsonSize) {
     yyjson_doc* doc = yyjson_read(jsonData, jsonSize, 0);
     if (!doc) return false;
     yyjson_val* root = yyjson_doc_get_root(doc);
@@ -934,6 +1043,7 @@ bool GitHubSwitchModsProvider::parseTheBoy181TreeLocked(const char* jsonData, si
 
     std::unordered_map<std::string, size_t> gameIndexByTid;
     std::unordered_map<std::string, std::set<std::string>> versionsByTid;
+    const SourceInfo& source = sourceInfo(m_providerId);
     const std::string repo = repoSlug();
     const std::string branch = repoBranch();
 
@@ -952,33 +1062,8 @@ bool GitHubSwitchModsProvider::parseTheBoy181TreeLocked(const char* jsonData, si
         std::string relPath(pathStr);
         if (startsWithIgnoreCase(relPath, ".github/") || toLowerCopy(relPath) == "readme.md") continue;
 
-        // Expected layout: <GameName>/[<TID>]/<Version>/<FileName>
-        std::vector<std::string> segs;
-        size_t pos = 0;
-        while (pos <= relPath.size()) {
-            size_t sl = relPath.find('/', pos);
-            if (sl == std::string::npos) {
-                segs.push_back(relPath.substr(pos));
-                break;
-            }
-            segs.push_back(relPath.substr(pos, sl - pos));
-            pos = sl + 1;
-        }
-        if (segs.size() < 4) continue;
-
-        std::string gameName = segs[0];
-        std::string tid = stripTidBrackets(segs[1]);
-        if (!isValidHexTid16(tid)) continue;
-
-        std::string verSeg = segs[2];
-        std::string fileName = segs.back();
-        if (fileName == "..." || fileName.empty()) continue;
-
-        bool isArchive = endsWithIgnoreCase(fileName, ".rar") ||
-                         endsWithIgnoreCase(fileName, ".zip") ||
-                         endsWithIgnoreCase(fileName, ".7z");
-        bool isPchtxt = endsWithIgnoreCase(fileName, ".pchtxt");
-        if (!isArchive && !isPchtxt) continue;
+        PatchRepoPath parsed = (m_providerId == StoreProviderId::TheBoy181Mods) ? parseTheBoy181Path(relPath) : parsePatchRepoPath(relPath);
+        if (!parsed.valid) continue;
 
         yyjson_val* sizeVal = yyjson_obj_get(item, "size");
         int64_t fSize = 0;
@@ -990,14 +1075,13 @@ bool GitHubSwitchModsProvider::parseTheBoy181TreeLocked(const char* jsonData, si
         const char* shaStr = shaVal ? yyjson_get_str(shaVal) : nullptr;
         std::string sha = shaStr ? std::string(shaStr) : "";
 
-        std::string modStem = fileName;
-        auto dot = modStem.rfind('.');
-        if (dot != std::string::npos) modStem = modStem.substr(0, dot);
+        const std::string& tid = parsed.tid;
+        const std::string& gameName = parsed.gameName;
+        const std::string folder = relPath.substr(0, relPath.rfind('/'));
+        const std::string fileName = relPath.substr(folder.size() + 1);
 
         std::string modType, catName;
-        classifyTheBoy181Mod(modStem, modType, catName);
-
-        std::string verFolder = segs[0] + "/" + segs[1] + "/" + segs[2];
+        classifyPatch(parsed.modName, modType, catName);
 
         api::mod::StoreFileInfo fi;
         fi.fileId = relPath;
@@ -1006,34 +1090,37 @@ bool GitHubSwitchModsProvider::parseTheBoy181TreeLocked(const char* jsonData, si
         fi.gameTidHint = tid;
         fi.fileSize = fSize;
         fi.checksum = sha.size() >= 8 ? sha.substr(0, 8) : sha;
-        fi.isRawPchtxt = isPchtxt;
-        fi.description = "Switch .pchtxt Patch (" + verSeg + ") by theboy181";
+        fi.isRawPchtxt = endsWithIgnoreCase(fileName, ".pchtxt");
+        fi.isRawIps = endsWithIgnoreCase(fileName, ".ips");
+        fi.description = std::string("Switch Patch") + (parsed.gameVersion.empty() ? "" : " (" + parsed.gameVersion + ")") + " by " + source.author;
         fi.structureChecked = true;
         fi.compatibility = api::mod::StoreFileCompat::Compatible;
-        fi.hasPchtxt = true;
-        fi.compatibilitySummary = "Switch pchtxt -> IPS";
+        fi.hasPchtxt = fi.isRawPchtxt;
+        fi.hasExefsPatches = fi.isRawIps || parsed.switchBuild;
+        fi.compatibilitySummary = fi.isRawPchtxt ? "Switch pchtxt -> IPS" : (fi.hasExefsPatches ? "Switch IPS" : "Switch Patch");
 
         RepoModEntry mod;
-        mod.externalId = "theboy181|" + relPath;
+        mod.externalId = std::string(source.idPrefix) + "|" + relPath;
         mod.modId = stableModId(mod.externalId);
         mod.gameTid = tid;
         mod.gameName = gameName;
-        mod.folderPath = verFolder;
-        mod.modName = modStem;
+        mod.folderPath = folder;
+        mod.modName = parsed.modName + (parsed.switchBuild ? " [Switch]" : "");
         mod.modType = modType;
-        mod.categoryId = verSeg;
+        mod.categoryId = parsed.gameVersion;
         mod.categoryName = catName;
-        mod.gameVersion = (verSeg.empty() || verSeg[0] == 'v' || verSeg[0] == 'V') ? verSeg : ("v" + verSeg);
-        mod.author = "theboy181";
-        mod.authorLink = config::theboy181GithubUrl;
-        mod.profileUrl = githubTreeWebUrl(repo, branch, verFolder);
+        mod.gameVersion = format::cleanVersion(parsed.gameVersion);
+        mod.author = source.author;
+        mod.authorLink = source.url;
+        mod.profileUrl = githubTreeWebUrl(repo, branch, folder);
         mod.fingerprint = sha.size() >= 8 ? sha.substr(0, 8) : hexHash8(relPath);
         mod.primarySize = fSize;
+        mod.switchBuild = parsed.switchBuild;
         mod.files.push_back(std::move(fi));
 
         m_modByExtId[mod.externalId] = mod;
         m_modsByTid[tid].push_back(std::move(mod));
-        versionsByTid[tid].insert(verSeg);
+        if (!parsed.gameVersion.empty()) versionsByTid[tid].insert(parsed.gameVersion);
 
         auto git = gameIndexByTid.find(tid);
         if (git == gameIndexByTid.end()) {
@@ -1054,12 +1141,15 @@ bool GitHubSwitchModsProvider::parseTheBoy181TreeLocked(const char* jsonData, si
     for (auto& g : m_games) {
         auto vit = versionsByTid.find(g.tid);
         if (vit != versionsByTid.end()) {
-            g.versions.assign(vit->second.rbegin(), vit->second.rend());
+            g.versions.assign(vit->second.begin(), vit->second.end());
+            std::stable_sort(g.versions.begin(), g.versions.end(), [](const std::string& a, const std::string& b) { return compareVersions(a, b) > 0; });
         }
         auto mit = m_modsByTid.find(g.tid);
         if (mit != m_modsByTid.end()) {
             std::sort(mit->second.begin(), mit->second.end(), [](const RepoModEntry& a, const RepoModEntry& b) {
-                if (a.categoryId != b.categoryId) return a.categoryId > b.categoryId; // newest game version first
+                int c = compareVersions(a.categoryId, b.categoryId);
+                if (c != 0) return c > 0; // newest game version first
+                if (a.modName != b.modName && a.switchBuild != b.switchBuild) return a.switchBuild;
                 return a.modName < b.modName;
             });
         }
@@ -1188,7 +1278,7 @@ api::game::GameListResult GitHubSwitchModsProvider::fetchGameList(
 
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        const char* sourceTag = (m_providerId == StoreProviderId::CucholixMods) ? "cucholix (MIT)" : "theboy181";
+        const char* sourceTag = sourceInfo(m_providerId).gameListTag;
         for (const auto& g : m_games) {
             bool isInstalled = installedTidSet.count(g.tid) > 0;
             std::string displayTid = g.tid;
@@ -1312,7 +1402,7 @@ StoreCategoryListResult GitHubSwitchModsProvider::fetchCategories(
         for (const auto& g : m_games) {
             if (g.tid == matchedTid) {
                 for (const auto& v : g.versions) {
-                    result.categories.push_back({v, "v" + v});
+                    result.categories.push_back({v, format::cleanVersion(v)});
                 }
                 break;
             }
@@ -1469,11 +1559,14 @@ api::mod::ModDetailResult GitHubSwitchModsProvider::fetchModDetail(
     } else {
         d.description = found.gameName + " [" + d.gameTid + "]\n"
                         "Patch: " + found.modName + "\n"
-                        "Compatible Game Version: " + found.gameVersion + "\n"
+                        "Compatible Game Version: " + (found.gameVersion.empty() ? std::string("not stated by the author") : found.gameVersion) + "\n"
                         "Category: " + found.categoryName + "\n\n"
-                        "This Nintendo Switch .pchtxt patch is automatically converted to Atmosphere IPS32 (/atmosphere/exefs_patches/) when installed via NX-Mod-Manager-Reborn.\n\n"
-                        "---\nSource: theboy181/switch-ptchtxt-mods\n"
-                        "Author & Credits: theboy181 (https://github.com/theboy181/switch-ptchtxt-mods)";
+                        ".pchtxt patches are automatically converted to Atmosphere IPS32 (/atmosphere/exefs_patches/) when installed via NX-Mod-Manager-Reborn.\n\n";
+        if (found.switchBuild) d.description += brls::getStr("page/storeModDetail/patchForSwitch") + "\n\n";
+        else if (m_providerId != StoreProviderId::TheBoy181Mods) d.description += brls::getStr("page/storeModDetail/patchEmulatorTested") + "\n\n";
+        const SourceInfo& source = sourceInfo(m_providerId);
+        d.description += std::string("---\nSource: ") + source.repo + "\n"
+                         "Author & Credits: " + source.author + " (" + source.url + ")";
     }
 
     result.success = true;
@@ -1542,7 +1635,8 @@ api::ApiResult GitHubSwitchModsProvider::downloadModFile(
         lastWriteError = writer.writeError;
 
         if (writer.fp) {
-            std::fclose(writer.fp);
+            if (std::fflush(writer.fp) != 0) lastWriteError = true;
+            if (std::fclose(writer.fp) != 0) lastWriteError = true;
             writer.fp = nullptr;
         }
 
@@ -1566,16 +1660,27 @@ api::ApiResult GitHubSwitchModsProvider::downloadModFile(
     }
 
     result.error = lastWriteError
-        ? brls::getStr("other/installer/writeFailed", "fwrite")
+        ? brls::getStr("other/api/saveFailed")
         : api::utils::responseErrorMessage(lastResp);
     return result;
 }
 
 api::mod::ModUpdateCheckResult GitHubSwitchModsProvider::checkModUpdates(
     const std::string&,
-    const std::string&,
-    std::stop_token) {
+    const std::string& modsJson,
+    std::stop_token token) {
     api::mod::ModUpdateCheckResult r;
+    const auto installed = api::mod::parseUpdateCheckJson(modsJson);
+    std::string err;
+    if (!installed.empty() && !ensureIndexLoaded({}, token, err)) {
+        r.error = err;
+        return r;
+    }
+    std::lock_guard<std::mutex> lock(m_mutex);
+    for (const auto& [extId, mod] : m_modByExtId) {
+        auto it = installed.find(mod.modId);
+        if (it != installed.end() && !mod.fingerprint.empty() && mod.fingerprint != it->second) r.updatedModIds.push_back(mod.modId);
+    }
     r.success = true;
     return r;
 }

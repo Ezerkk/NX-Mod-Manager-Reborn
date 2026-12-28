@@ -68,6 +68,9 @@ int main(int argc, char* argv[]) {
     StoreProviderRegistry::instance().registerProvider(std::make_shared<GameBananaProvider>());
     StoreProviderRegistry::instance().registerProvider(std::make_shared<GitHubSwitchModsProvider>(StoreProviderId::CucholixMods));
     StoreProviderRegistry::instance().registerProvider(std::make_shared<GitHubSwitchModsProvider>(StoreProviderId::TheBoy181Mods));
+    StoreProviderRegistry::instance().registerProvider(std::make_shared<GitHubSwitchModsProvider>(StoreProviderId::KenjiNxMods));
+    StoreProviderRegistry::instance().registerProvider(std::make_shared<GitHubSwitchModsProvider>(StoreProviderId::StevensNdMods));
+    StoreProviderRegistry::instance().registerProvider(std::make_shared<GitHubSwitchModsProvider>(StoreProviderId::StevensNdUnrealMods));
     StoreProviderRegistry::instance().registerProvider(std::make_shared<GitHubCheatsProvider>());
 
     // 初始化 NACP 服务

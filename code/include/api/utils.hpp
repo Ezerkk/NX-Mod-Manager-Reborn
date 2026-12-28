@@ -100,4 +100,10 @@ http::Response downloadToFile(const std::string& url, const std::string& path, s
  */
 void addHeader(std::vector<http::Header>& headers, const std::string& name, const std::string& value);
 
+/**
+ * @brief MD5 of a file on the SD card
+ * @return 32 lowercase hex chars, or empty when the file cannot be read or the token was stopped
+ */
+std::string md5OfFile(const std::string& path, std::stop_token token = {});
+
 } // namespace api::utils

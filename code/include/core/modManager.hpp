@@ -7,6 +7,7 @@
 #pragma once
 
 #include <vector>
+#include <map>
 #include <string>
 #include "common/modInfo.hpp"
 #include "common/gameInfo.hpp"
@@ -200,9 +201,9 @@ public:
 
     /**
      * @brief 构建更新检查用的 JSON（主线程调用）
-     * @return JSON 字符串，格式 {"123":"a1b2c3d4",...}，无数据返回空串
+     * @return providerKey -> JSON 字符串，格式 {"123":"a1b2c3d4",...}，无数据返回空
      */
-    std::string buildUpdateCheckJson() const;
+    std::map<std::string, std::string> buildUpdateCheckJson() const;
 
     /** @brief 保存 JSON 缓存 */
     void saveJson();
@@ -245,8 +246,9 @@ public:
     /**
      * @brief 移除 mod（移到中转站、清 JSON、从列表移除）
      * @param idx mod 索引
+     * @return False if the folder could not be moved (the mod then stays in the list)
      */
-    void removeModFromModList(int idx);
+    bool removeModFromModList(int idx);
 
     /**
      * @brief 删除 mod（删除文件、清 JSON、从列表移除）

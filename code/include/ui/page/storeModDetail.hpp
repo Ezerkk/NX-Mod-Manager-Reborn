@@ -123,7 +123,7 @@ private:
     void showChangelogDialog();
     void onDownloadAction(bool fileAlreadyChosen = false);
     void onFileCardClicked(size_t fileIndex);
-    bool showDownloadedPrompt(const api::mod::ModDetail& detail);
+    bool showDownloadedPrompt(const api::mod::ModDetail& detail, bool fileAlreadyChosen);
     void showDownloadConfirmDialog();
     void startDownload(bool updateMode);
     void finishDownloadOnMainThread(const std::string& gameTid, const std::string& gameNameEn, const std::string& gameName, const std::string& modDirName, const std::string& stagedPath, bool isZip, const std::string& modName);

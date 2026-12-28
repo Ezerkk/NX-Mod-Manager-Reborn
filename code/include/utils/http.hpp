@@ -74,6 +74,7 @@ struct Response {
     long statusCode = 0;         // HTTP 状态码（200、304、404 等），0 表示没有拿到响应
     int networkCode = 0;         // libcurl 结果码，0 表示网络层成功
     bool cancelled = false;      // 是否因 stop_token 取消
+    bool writeFailed = false;    // Saving the body to the SD card failed (full/read-only card), not a network problem
     std::string error;           // 网络层错误文本
     std::string effectiveUrl;    // 最终请求 URL（跟随重定向后）
     std::vector<Header> headers; // 响应头，name 统一小写

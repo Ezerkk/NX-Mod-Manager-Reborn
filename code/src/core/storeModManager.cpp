@@ -3,6 +3,7 @@
  */
 
 #include "core/storeModManager.hpp"
+#include <algorithm>
 #include <utility>
 
 StoreModManager::StoreModManager(std::string gameTid)
@@ -10,7 +11,13 @@ StoreModManager::StoreModManager(std::string gameTid)
 
 void StoreModManager::appendPage(api::mod::ModListResult result) {
     m_currentPage++;
+    const bool emptyPage = result.list.empty();
     for (auto& mod : result.list) {
+        // A mod posted while the user scrolls shifts the pages, so the next one repeats entries already shown
+        bool known = std::any_of(m_storeModList.begin(), m_storeModList.end(), [&](const api::mod::ModList& m) {
+            return m.modId == mod.modId && m.externalId == mod.externalId;
+        });
+        if (known) continue;
         m_storeModList.push_back(std::move(mod));
     }
     if (result.hasExplicitMore) {
@@ -21,7 +28,8 @@ void StoreModManager::appendPage(api::mod::ModListResult result) {
             : static_cast<int>(m_storeModList.size());
     } else {
         m_hasExplicitMore = false;
-        m_total = result.total;
+        // Skipped or repeated entries keep the list below the announced total: an empty page is the real end
+        m_total = emptyPage ? static_cast<int>(m_storeModList.size()) : result.total;
     }
 }
 

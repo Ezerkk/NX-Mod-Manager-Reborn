@@ -26,7 +26,9 @@
         "parseError": "数据解析失败！",
         "gameNotFound": "未收录该游戏！",
         "modDownloadRateLimit": "服务器资源有限，每 30 秒只能下载一次，且每小时最多下载 20 个模组，感谢理解！",
-        "modDownloadFailed": "下载失败！"
+        "modDownloadFailed": "下载失败！",
+        "saveFailed": "无法写入 SD 卡，请检查剩余空间。",
+        "fileCorrupted": "下载的文件已损坏（校验值不匹配），请重试。"
     },
     "format": {
         "seconds": "{} 秒",

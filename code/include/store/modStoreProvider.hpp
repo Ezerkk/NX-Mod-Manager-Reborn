@@ -23,6 +23,9 @@ enum class StoreProviderId {
     GameBanana,
     CucholixMods,
     TheBoy181Mods,
+    KenjiNxMods,
+    StevensNdMods,
+    StevensNdUnrealMods,
     GitHubCheats,
     Stub,
 };

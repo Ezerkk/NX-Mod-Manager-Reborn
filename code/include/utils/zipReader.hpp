@@ -72,8 +72,11 @@ public:
      */
     size_t read(void* buf, size_t bufSize);
 
-    /** @brief 结束当前流式读取，释放内部迭代器 */
-    void endRead();
+    /**
+     * @brief 结束当前流式读取，释放内部迭代器
+     * @return True if the entry was read to the end and its CRC matches
+     */
+    bool endRead();
 
 private:
     mz_zip_archive m_archive{};                       // miniz ZIP 句柄

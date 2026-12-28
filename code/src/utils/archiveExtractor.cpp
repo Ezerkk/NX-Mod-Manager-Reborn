@@ -990,6 +990,45 @@ void flattenPurePchtxtDir(const std::string& extractDir, const std::string& game
     fs::removeDirAll(stageDir);
 }
 
+/**
+ * @brief Archives shipping "<Folder>/<BUILD_ID>.ips" without the exefs_patches/<set>/ path Atmosphere needs.
+ *        Several builds of one patch fit in one set; two patches for the same build are alternatives, so leave those alone.
+ */
+bool tryWrapLooseIps(const std::string& extractDir, const std::string& modDirName) {
+    std::vector<std::string> found;
+    std::unordered_set<std::string> names;
+    std::vector<std::pair<std::string, int>> stack = {{extractDir, 0}};
+    while (!stack.empty()) {
+        auto [dir, depth] = std::move(stack.back());
+        stack.pop_back();
+        for (const auto& e : fs::listItems(dir)) {
+            if (e.name.empty() || e.name[0] == '.') continue;
+            if (!e.isFile) {
+                if (depth < 4) stack.push_back({dir + "/" + e.name, depth + 1});
+                continue;
+            }
+            if (!endsWithIgnoreCase(e.name, ".ips")) continue;
+            std::string stem = e.name.substr(0, e.name.size() - 4);
+            bool isBuildId = stem.size() >= 32 && stem.size() <= 64 &&
+                std::all_of(stem.begin(), stem.end(), [](unsigned char c) { return std::isxdigit(c) != 0; });
+            if (!isBuildId) continue;
+            if (!names.insert(toLowerCopy(stem)).second) return false;
+            found.push_back(dir + "/" + e.name);
+        }
+    }
+    if (found.empty()) return false;
+
+    std::string stageDir = extractDir + "/.nxmm_stage_ips";
+    fs::removeDirAll(stageDir);
+    std::string setName = textClean::sanitizeFat32Name(modDirName, 64, false, false);
+    std::string setDir = stageDir + "/" + (setName.empty() ? std::string("patch") : setName);
+    if (!fs::ensureDir(setDir)) return false;
+    bool ok = true;
+    for (const auto& path : found) ok = fs::moveFile(path, setDir + path.substr(path.rfind('/'))) && ok;
+    cleanupNonDotEntriesExcept(extractDir, ".nxmm_stage_ips");
+    return fs::moveDir(stageDir, extractDir + "/exefs_patches") && ok;
+}
+
 ExtractResult extractOpenArchive(
     struct archive* arc,
     int64_t totalArchiveBytes,
@@ -1116,9 +1155,13 @@ ExtractResult extractOpenArchive(
                 }
 
                 if (std::fwrite(chunkBuf.data(), 1, static_cast<size_t>(nread), outFile.fp) != static_cast<size_t>(nread)) {
-                    result.error = brls::getStr("other/installer/zipExtractFailed");
+                    result.error = brls::getStr("other/api/saveFailed");
                     break;
                 }
+            }
+            // Buffered bytes only reach the card here; a full SD must not leave a silently truncated file
+            if (!result.cancelled && result.error.empty() && std::fflush(outFile.fp) != 0) {
+                result.error = brls::getStr("other/api/saveFailed");
             }
         }
 
@@ -1427,6 +1470,9 @@ bool normalizeExtractedModDir(
 
     // 2. Unreal Engine Switch <Proj>/Content/Paks/... missing romfs/ prefix (e.g. DBFZ RED/Content/Paks/~mods/)
     if (tryWrapUnrealContentPaks(extractDir, upperTid)) return true;
+
+    // 2b. Bare <BUILD_ID>.ips files without the exefs_patches/ wrapper
+    if (tryWrapLooseIps(extractDir, modDirName)) return true;
 
     // 3. Known Unreal Engine Switch games shipping bare .pak files (e.g. DBFZ Hyperbolic Time Chamber (Switch))
     if (tryWrapBareUnrealPak(extractDir, upperTid, modDirName)) return true;

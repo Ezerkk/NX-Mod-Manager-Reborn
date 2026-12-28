@@ -229,4 +229,11 @@ std::string themedIconPath(const std::string& path) {
     return path + (isDarkTheme ? "-dark.png" : "-light.png");
 }
 
+std::string truncateUtf8(const std::string& text, size_t maxBytes) {
+    if (text.size() <= maxBytes || maxBytes < 3) return text;
+    size_t end = maxBytes - 3;
+    while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) end--;
+    return text.substr(0, end) + "...";
+}
+
 } // namespace format

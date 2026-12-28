@@ -78,6 +78,8 @@ struct ModInfo {
     bool isZip = false;       // 是否为 ZIP 形式
     int modID = -1;           // 商店 Mod ID（无则 -1）
     std::string fileCrc32;    // Mod 文件 CRC32（8 位十六进制小写字符串，用于与服务端比对文件是否更新）
+    std::string providerKey;  // Store the mod was downloaded from (IModStoreProvider::providerKey), empty if unknown
+    std::string externalId;   // Provider-native ID, needed to reopen the store page (GitHub sources use path-like IDs)
     std::string dirName;      // 目录名（JSON key）
     std::string path;         // Mod 目录路径
     bool isPending = false;         // 是否等待 FrameQueue 显示真实卡片

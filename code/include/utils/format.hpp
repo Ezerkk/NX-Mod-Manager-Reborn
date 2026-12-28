@@ -102,4 +102,9 @@ namespace format {
      */
     std::string themedIconPath(const std::string& path);
 
+    /**
+     * @brief Cut text to at most maxBytes (adding "...") without splitting a UTF-8 character
+     */
+    std::string truncateUtf8(const std::string& text, size_t maxBytes);
+
 } // namespace format

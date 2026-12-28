@@ -522,7 +522,7 @@ size_t StoreModDetail::computeBestFileIndex() {
     std::string localVer = format::cleanVersion(m_gameVersion);
 
     auto scoreFile = [&](const api::mod::StoreFileInfo& f) -> int {
-        int score = 0;
+        int score = f.isArchived ? -500 : 0;
         if (f.structureChecked) {
             if (f.compatibility == api::mod::StoreFileCompat::Compatible) score += 1000;
             else if (f.compatibility == api::mod::StoreFileCompat::AutoAdapt) score += 600;
@@ -623,7 +623,7 @@ void StoreModDetail::showFilePicker() {
             hint += p;
         }
         if (!f.description.empty()) {
-            std::string desc = f.description.size() > 90 ? f.description.substr(0, 87) + "..." : f.description;
+            std::string desc = format::truncateUtf8(f.description, 90);
             for (char& c : desc) {
                 if (c == '\n' || c == '\r') c = ' ';
             }
@@ -655,8 +655,8 @@ void StoreModDetail::inspectFileStructuresAsync() {
 
     auto provider = StoreProviderRegistry::instance().providerByKey(m_manager.providerKey());
     auto token = m_bgStopSource.get_token();
-    // Cap inspection to first 5 files to stay fast and light on network/RAM
-    size_t count = std::min<size_t>(files.size(), 5);
+    // Cap the inspected files to stay light on network/RAM (they run one after another in the background)
+    size_t count = std::min<size_t>(files.size(), 12);
     std::vector<api::mod::StoreFileInfo> snapshot(files.begin(), files.begin() + static_cast<ptrdiff_t>(count));
     std::string tidHint = m_manager.gameTid();
     for (auto& s : snapshot) {
@@ -739,7 +739,7 @@ void StoreModDetail::applyLocalState() {
 
     auto& localMod = m_localModManager->mods()[idx];
     detail.installed = localMod.isInstalled;
-    detail.hasUpdate = !localMod.fileCrc32.empty() && !detail.fileCrc32.empty() && localMod.fileCrc32 != detail.fileCrc32;
+    detail.hasUpdate = api::mod::isOutdated(detail, localMod.fileCrc32);
 }
 
 void StoreModDetail::showChangelogDialog() {
@@ -785,7 +785,7 @@ void StoreModDetail::onDownloadAction(bool fileAlreadyChosen) {
         return;
     }
 
-    if (showDownloadedPrompt(detail)) return;
+    if (showDownloadedPrompt(detail, fileAlreadyChosen)) return;
     // Several downloads (e.g. "for 1.6" / "for 1.9", Vanilla / ROTP): let the user choose instead of
     // silently using the auto-selected file. The recommended one is marked in the list.
     if (!fileAlreadyChosen && detail.files.size() > 1) {
@@ -795,12 +795,18 @@ void StoreModDetail::onDownloadAction(bool fileAlreadyChosen) {
     showDownloadConfirmDialog();
 }
 
-bool StoreModDetail::showDownloadedPrompt(const api::mod::ModDetail& detail) {
+bool StoreModDetail::showDownloadedPrompt(const api::mod::ModDetail& detail, bool fileAlreadyChosen) {
     if (!detail.downloaded) return false;
 
     if (!detail.hasUpdate) CustomDialog::show(brls::getStr("page/storeModDetail/noRepeatInstall"), {{brls::getStr("page/storeModDetail/ok"), [] { CustomDialog::close(); }}});
     else if (detail.installed) CustomDialog::show(brls::getStr("page/storeModDetail/updateInstalledBlocked"), {{brls::getStr("page/storeModDetail/ok"), [] { CustomDialog::close(); }}});
-    else CustomDialog::show(brls::getStr("page/storeModDetail/confirmUpdate"), {{brls::getStr("page/storeModDetail/cancel"), [] { CustomDialog::close(); }}, {brls::getStr("page/storeModDetail/confirm"), [this] { CustomDialog::close([this] { startDownload(true); }); }}});
+    else CustomDialog::show(brls::getStr("page/storeModDetail/confirmUpdate"), {{brls::getStr("page/storeModDetail/cancel"), [] { CustomDialog::close(); }}, {brls::getStr("page/storeModDetail/confirm"), [this, fileAlreadyChosen] {
+        CustomDialog::close([this, fileAlreadyChosen] {
+            // Mods with one file per game version: updating must not silently switch to another variant
+            if (!fileAlreadyChosen && m_manager.getDetail().files.size() > 1) showFilePicker();
+            else startDownload(true);
+        });
+    }}});
 
     return true;
 }
@@ -845,7 +851,12 @@ void StoreModDetail::showDownloadConfirmDialog() {
 
     CustomDialog::show(prompt, {
         {brls::getStr("page/storeModDetail/cancel"), [] { CustomDialog::close(); }},
-        {brls::getStr("page/storeModDetail/confirm"), [this] { CustomDialog::close([this] { startDownload(false); }); }},
+        {brls::getStr("page/storeModDetail/confirm"), [this] {
+            CustomDialog::close([this] {
+                const auto& d = m_manager.getDetail();
+                startDownload(d.downloaded && d.hasUpdate);
+            });
+        }},
     });
 }
 
@@ -1247,17 +1258,30 @@ void StoreModDetail::finishDownloadOnMainThread(const std::string& gameTid, cons
     ProgressDialog::hideButtons();
 
     std::string gameDir;
+    bool saved = false;
     if (m_localModManager) {
-        gameDir = m_gameManager.addExistingGameFromStore(m_localModManager->game().dirPath);
-        ModInfo modInfo = m_manager.createDownloadedMod(gameDir, modDirName, stagedPath, isZip);
-        m_localModManager->setPendingFocus(modInfo.modID);
-        m_localModManager->addModFromStore(std::move(modInfo));
+        gameDir = m_localModManager->game().dirPath;
+        ModInfo modInfo;
+        saved = m_manager.createDownloadedMod(gameDir, modDirName, stagedPath, isZip, modInfo);
+        if (saved) m_gameManager.addExistingGameFromStore(gameDir);
+        if (saved) m_localModManager->setPendingFocus(modInfo.modID);
+        if (saved) m_localModManager->addModFromStore(std::move(modInfo));
     } else {
         gameDir = m_gameManager.addNewGameFromStore(gameTid, gameNameEn, gameName);
-        m_manager.saveDownloadedMod(gameDir, modDirName, stagedPath, isZip);
+        saved = m_manager.saveDownloadedMod(gameDir, modDirName, stagedPath, isZip);
     }
 
     int gameIndex = m_gameManager.findByDirPath(gameDir);
+    if (!saved) {
+        appLog::error("StoreModDetail", "Could not move the downloaded mod into " + gameDir + ": " + modName);
+        if (!m_localModManager && gameIndex >= 0) {
+            int left = fs::countDirs(gameDir);
+            if (left > 0) m_gameManager.setModCount(gameIndex, left);
+            else m_gameManager.setPendingCleanup(gameDir); // the game entry was created just for this mod
+        }
+        CustomDialog::show(brls::getStr("other/api/saveFailed"), {{brls::getStr("page/storeModDetail/ok"), [] { CustomDialog::close(); }}});
+        return;
+    }
     if (gameIndex >= 0) loadGameMetadata(gameIndex, gameTid);
     m_gameManager.setPendingFocusPath(gameDir);
     m_installedIcon->setVisibility(brls::Visibility::VISIBLE);

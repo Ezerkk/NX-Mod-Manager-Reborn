@@ -230,9 +230,10 @@ public:
     /**
      * @brief 移除游戏（MOD 移到中转站，删除游戏目录，清理 JSON）
      * @param idx 游戏索引
+     * @param moveFailed Set to true when a mod folder could not be moved; the game is then kept
      * @return 相同 appId 的游戏已全部移除时返回 true
      */
-    bool removeGame(int idx);
+    bool removeGame(int idx, bool* moveFailed = nullptr);
 
     /**
      * @brief 删除游戏（删除全部 MOD、游戏目录和 JSON）

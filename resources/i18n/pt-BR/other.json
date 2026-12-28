@@ -26,7 +26,9 @@
         "parseError": "Falha ao analisar os dados!",
         "gameNotFound": "Jogo não encontrado!",
         "modDownloadRateLimit": "Devido aos recursos limitados do servidor, os downloads são restritos a uma vez a cada 30 segundos, com no máximo 20 mods por hora. Agradecemos a compreensão.",
-        "modDownloadFailed": "Falha no download!"
+        "modDownloadFailed": "Falha no download!",
+        "saveFailed": "Não foi possível gravar no cartão SD. Verifique o espaço livre.",
+        "fileCorrupted": "O arquivo baixado está corrompido (checksum não confere). Tente de novo."
     },
     "format": {
         "seconds": "{} s",

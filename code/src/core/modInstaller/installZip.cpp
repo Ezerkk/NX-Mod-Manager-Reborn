@@ -424,7 +424,14 @@ InstallResult installFromZip(const ModInfo& mod, const GameInfo& game, ModGameTy
             if (progressCb) progressCb({false, copiedFiles, totalFiles, fileName, written, modFiles[i].entry->uncompressedSize});
         }
 
-        zip.endRead();
+        bool intact = zip.endRead();
+
+        // The target was created at full size: a damaged ZIP would leave it padded with zeros and crash the game
+        if (!writeError && !cancelled && (!intact || written != modFiles[i].entry->uncompressedSize)) {
+            result.errorFile = modFiles[i].entry->path;
+            result.errorMsg = brls::getStr("other/installer/zipReadFailed");
+            writeError = true;
+        }
 
         if (writeError || cancelled) {
             if (!isOverwrite) writtenFiles.push_back(modFiles[i].targetPath);
@@ -437,6 +444,12 @@ InstallResult installFromZip(const ModInfo& mod, const GameInfo& game, ModGameTy
     }
 
     // 失败或取消 → 回滚（先恢复备份文件，再清理新建文件与空目录）
+    // Without the manifest, uninstalling could never give the replaced files back: undo the install instead
+    if (!failed && !cancelled && !backupSession.commit()) {
+        result.errorFile = mod.path;
+        result.errorMsg = brls::getStr("other/installer/writeFailed", "BACKUP");
+        failed = true;
+    }
     if (failed || cancelled) {
         backupSession.rollback();
         utils::rollback(writtenFiles, targetDirs, progressCb);
@@ -444,7 +457,6 @@ InstallResult installFromZip(const ModInfo& mod, const GameInfo& game, ModGameTy
     }
 
     fs::deleteFile(contentsPath + "/" + tid + "/romfs_metadata.bin");
-    backupSession.commit();
     refCount.save();
     specialRules.save();
     appLog::info("Installer", "Installed zip mod '" + mod.dirName + "' (files=" + std::to_string(totalFiles) +

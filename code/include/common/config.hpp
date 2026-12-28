@@ -69,6 +69,15 @@ namespace config {
     constexpr const char* theboy181Repo          = "theboy181/switch-ptchtxt-mods";
     constexpr const char* theboy181Branch        = "main";
     constexpr const char* theboy181GithubUrl     = "https://github.com/theboy181/switch-ptchtxt-mods";
+    constexpr const char* kenjiNxRepo            = "Kenji-NX/switch-pchtxt-mods";
+    constexpr const char* kenjiNxBranch          = "main";
+    constexpr const char* kenjiNxGithubUrl       = "https://github.com/Kenji-NX/switch-pchtxt-mods";
+    constexpr const char* stevensNdRepo          = "StevensND/switch-port-mods";
+    constexpr const char* stevensNdBranch        = "main";
+    constexpr const char* stevensNdGithubUrl     = "https://github.com/StevensND/switch-port-mods";
+    constexpr const char* stevensNdUnrealRepo    = "StevensND/ue4-emuswitch-60fps";
+    constexpr const char* stevensNdUnrealBranch  = "main";
+    constexpr const char* stevensNdUnrealGithubUrl = "https://github.com/StevensND/ue4-emuswitch-60fps";
 
     // ── 文件类型 ──
 

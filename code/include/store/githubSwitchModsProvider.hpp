@@ -1,12 +1,16 @@
 /**
  * GitHubSwitchModsProvider - Clean-room GitHub Switch Mods store provider (GPL-2.0)
  *
- * Powers two public Nintendo Switch community mod repositories:
+ * Powers these public Nintendo Switch community mod repositories:
  *   1. cucholix/NX-IPS-romfs-compilation (MIT License)
  *      Switch graphics, resolution, IPS & RomFS mods by cucholix, ECLIPSE00074,
  *      MasaGratoR, theboy181, Fl4sh_, StevensND, Hazerou, KeatonTheBot, and contributors.
  *   2. theboy181/switch-ptchtxt-mods
  *      Switch FPS, resolution, ultrawide & visual .pchtxt patches by theboy181.
+ *   3. Kenji-NX/switch-pchtxt-mods
+ *      Resolution, FPS and visual .pchtxt patches by KeatonTheBot.
+ *   4. StevensND/switch-port-mods and StevensND/ue4-emuswitch-60fps
+ *      60 FPS, resolution and visual patches by StevensND.
  *
  * Uses a single ETag-cached GitHub git-tree query (with SD disk cache fallback)
  * and zero-rate-limit raw.githubusercontent.com CDN downloads.
@@ -101,6 +105,7 @@ private:
         std::string profileUrl;
         std::string fingerprint;
         int64_t primarySize = 0;
+        bool switchBuild = false;     // The author made this file for real Switch hardware, not for emulators
         std::vector<api::mod::StoreFileInfo> files;
     };
 
@@ -109,7 +114,7 @@ private:
         std::string name;
         std::string normName;
         int modCount = 0;
-        std::vector<std::string> versions; // Distinct game versions (used for categories in theboy181)
+        std::vector<std::string> versions; // Distinct game versions (used as categories by the patch sources)
     };
 
     struct DescCacheItem {
@@ -122,6 +127,7 @@ private:
     std::string treeCachePath() const;
     std::string etagCachePath() const;
 
+    bool needsInstalledTidsLocked(const std::vector<uint64_t>& installedTids) const;
     bool ensureIndexLoaded(const std::vector<uint64_t>& installedTids, std::stop_token token, std::string& outError);
     void loadCucholixTidMapLocked();
     void syncRemoteCucholixTidMap(std::stop_token token, bool forceRefresh);
@@ -134,7 +140,7 @@ private:
         const char* jsonData,
         size_t jsonSize,
         const std::vector<uint64_t>& installedTids);
-    bool parseTheBoy181TreeLocked(const char* jsonData, size_t jsonSize);
+    bool parsePatchTreeLocked(const char* jsonData, size_t jsonSize);
 
     std::string fetchRawTextCached(const std::string& repoRelPath, std::stop_token token);
     std::string findMatchingGameTidLocked(const std::string& gameTid, const std::string& gameNameHint) const;
@@ -148,6 +154,7 @@ private:
     std::chrono::steady_clock::time_point m_lastIndexCheck{};
     bool m_cucholixMapLoaded = false;
     bool m_cucholixRemoteChecked = false;
+    std::vector<uint64_t> m_lastInstalledTids; // Last non-empty installed-title list, reused when the index reloads
     std::chrono::steady_clock::time_point m_lastCucholixRemoteCheck{};
     std::unordered_map<std::string, std::string> m_cucholixTidMap; // "A/Astral Chain" -> "01007300020FA000"
     std::vector<RepoGameEntry> m_games;
